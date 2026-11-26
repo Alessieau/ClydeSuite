@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClydeSuite</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Smooth Animated Hollow-to-Fill ASCII Splash Screen -->
+  <div class="splash-screen" id="splashScreen">
+    <div class="splash-ascii-wrap">
+      <pre class="splash-ascii-bg"> ████ █     █   █ ████  █████     ████ █   █ ███ █████ █████
+█     █      ▀▄▀  █   █ █        █     █   █  █    █   █    
+█     █       █   █   █ ████      ███  █   █  █    █   ████ 
+█     █       █   █   █ █            █ █   █  █    █   █    
+ ████ █████   █   ████  █████    ████   ███  ███   █   █████</pre>
+      <pre class="splash-ascii-fg"> ████ █     █   █ ████  █████     ████ █   █ ███ █████ █████
+█     █      ▀▄▀  █   █ █        █     █   █  █    █   █    
+█     █       █   █   █ ████      ███  █   █  █    █   ████ 
+█     █       █   █   █ █            █ █   █  █    █   █    
+ ████ █████   █   ████  █████    ████   ███  ███   █   █████</pre>
+    </div>
+    <div class="splash-subtitle">Suite Bureautique Native</div>
+    <div class="splash-track"><div class="splash-fill"></div></div>
+  </div>
+
+  <div class="ios-toast" id="iosToast"><span class="ios-toast-dot"></span><span id="iosToastMsg"></span></div>
+  <input type="file" id="imgFileInput" accept="image/*" style="display:none" />
+
+  <div class="app-shell">
+    <!-- Left Dock -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-header">
+        <div class="brand-title" id="brandSecretBtn" title="ClydeSuite"><span class="brand-dot"></span> ClydeSuite</div>
+      </div>
+
+      <nav class="nav-pills">
+        <button class="nav-item tactile active" data-view="hub">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
+          Accueil Hub
+        </button>
+        <button class="nav-item tactile" data-view="write">
+          <svg class="icon" style="color:var(--accent)" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+          ClydeWrite <span class="nav-badge" id="badgeWrite">0</span>
+        </button>
+        <button class="nav-item tactile" data-view="sheet">
+          <svg class="icon" style="color:var(--green)" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+          ClydeSheet <span class="nav-badge" id="badgeSheet">0</span>
+        </button>
+        <button class="nav-item tactile" data-view="slide">
+          <svg class="icon" style="color:var(--blue)" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+          ClydeSlide <span class="nav-badge" id="badgeSlide">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section-label">Accès rapide</div>
+      <div class="recent-mini-list" id="recentMiniList"></div>
+
+      <div class="sidebar-footer">
+        <span class="ram-pill" id="ramPill" title="Mémoire privée du processus natif"><span class="ram-dot"></span> <span id="ramValue">-- Mo</span></span>
+        <div style="display:flex;gap:5px">
+          <button class="icon-pill-btn tactile" id="btnSpotlight" title="Palette rapide (Ctrl+K)">⌘K</button>
+          <button class="icon-pill-btn tactile" id="btnSettings" title="Paramètres">⚙</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Stage -->
+    <main class="stage">
+      <!-- HUB VIEW -->
+      <section class="view active view-enter" id="view-hub">
+        <div class="hub-content">
+          <div class="hub-header window-drag-zone">
+            <div>
+              <div class="hub-date">CLYDESUITE • SUITE BUREAUTIQUE NATIVE</div>
+              <h1 class="hub-h1">Votre espace de création</h1>
+              <p class="hub-sub">Glissez-déposez vos images, tapez <code>/</code> pour insérer des blocs, ou chiffrez en AES-256.</p>
+            </div>
+            <div class="hub-actions-row">
+              <button class="pill-btn tactile" id="btnHubOpen">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                Ouvrir un fichier
+              </button>
+            </div>
+          </div>
+
+          <div class="app-cards-grid">
+            <div class="app-card tactile" id="createWrite">
+              <div class="app-icon icon-write">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+              </div>
+              <div class="app-card-title">Nouveau ClydeWrite</div>
+              <div class="app-card-desc">Indices auto (<code>_2</code>, <code>_{10}</code>, <code>H_2O</code>), menu <code>/</code>, checklists, glisser-déposer d'images et PDF.</div>
+            </div>
+            <div class="app-card tactile" id="createSheet">
+              <div class="app-icon icon-sheet">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18"></path><path d="m19 9-5 5-4-4-3 3"></path></svg>
+              </div>
+              <div class="app-card-title">Nouveau ClydeSheet</div>
+              <div class="app-card-desc">Tableur avec <code>=SUM</code>, <code>=AVG</code>, tri, formatage <code>€ / %</code>, images intégrées et CSV.</div>
+            </div>
+            <div class="app-card tactile" id="createSlide">
+              <div class="app-icon icon-slide">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><polygon points="10 8 15 10 10 12 10 8"></polygon></svg>
+              </div>
+              <div class="app-card-title">Nouveau ClydeSlide</div>
+              <div class="app-card-desc">Diaporamas épurés avec glisser-déposer d'images et mode présentation plein écran.</div>
+            </div>
+          </div>
+
+          <div class="hub-toolbar-row">
+            <div class="segmented-bar" id="hubFilterBar">
+              <button class="seg-btn tactile active" data-filter="all">Tous</button>
+              <button class="seg-btn tactile" data-filter="write">Write</button>
+              <button class="seg-btn tactile" data-filter="sheet">Sheet</button>
+              <button class="seg-btn tactile" data-filter="slide">Slide</button>
+              <button class="seg-btn tactile" data-filter="pinned">Favoris</button>
+            </div>
+            <div class="hub-search">
+              <svg class="icon" style="color:var(--text-muted)" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              <input type="text" id="hubSearchInput" placeholder="Filtrer les documents..." />
+            </div>
+          </div>
+
+          <div class="hub-files-grid" id="hubFilesGrid"></div>
+        </div>
+      </section>
+
+      <!-- WRITE VIEW -->
+      <section class="view" id="view-write">
+        <div class="drop-overlay" id="writeDropOverlay">
+          <div class="drop-overlay-title">Déposez votre image ici</div>
+          <div class="drop-overlay-sub">Elle sera insérée et optimisée automatiquement</div>
+        </div>
+
+        <div class="app-topbar window-drag-zone">
+          <div class="app-topbar-group">
+            <button class="pill-btn tactile" data-back="hub">← Hub</button>
+            <button class="tb-btn tactile" id="btnToggleFocus" title="Mode Focus (F11)">⛶</button>
+            <input type="text" class="title-input" id="writeTitle" value="Document sans titre" spellcheck="false" />
+            <span class="save-pill" id="writeSavePill">Enregistré</span>
+          </div>
+          <div class="app-topbar-group">
+            <button class="pill-btn tactile" id="btnPageSetup" title="Configuration de page (Marges, Orientation, Format)">⚙ Page</button>
+            <button class="pill-btn tactile" id="btnWriteTheme" title="Papier clair / sombre">Papier</button>
+            <button class="pill-btn tactile" id="btnWriteLock" title="Chiffrer en AES-256 (.clydelock)">🔒 Chiffrer</button>
+            <button class="pill-btn tactile" id="btnWriteExport" title="Exporter (.clyde, .html, .md, .txt)">Exporter ▾</button>
+            <button class="pill-btn pill-accent tactile" id="btnWritePdf">PDF</button>
+          </div>
+        </div>
+
+        <div class="ios-popover" id="exportPopover" style="left:auto;right:76px;top:50px;width:210px">
+          <div style="font-size:11px;color:var(--text-secondary);font-weight:600;margin-bottom:6px">Format d'exportation</div>
+          <div style="display:flex;flex-direction:column;gap:3px">
+            <button class="ctx-item tactile" id="expClyde">Document (.clyde)</button>
+            <button class="ctx-item tactile" id="expHtml">Page Web (.html)</button>
+            <button class="ctx-item tactile" id="expMd">Markdown (.md)</button>
+            <button class="ctx-item tactile" id="expTxt">Texte brut (.txt)</button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <button class="tb-btn tactile" data-cmd="undo" title="Annuler (Ctrl+Z)">↶</button>
+          <button class="tb-btn tactile" data-cmd="redo" title="Rétablir (Ctrl+Y)">↷</button>
+          <div class="tb-divider"></div>
+          <select id="blockSelect" class="tb-select" title="Style de bloc">
+            <option value="P">Paragraphe</option>
+            <option value="H1">Titre 1</option>
+            <option value="H2">Titre 2</option>
+            <option value="H3">Titre 3</option>
+            <option value="BLOCKQUOTE">Citation</option>
+            <option value="PRE">Code</option>
+          </select>
+          <select id="fontFamilySelect" class="tb-select" title="Police">
+            <option value="Segoe UI Variable, sans-serif">Sans-Serif</option>
+            <option value="Georgia, Cambria, serif">Serif</option>
+            <option value="Cascadia Code, Consolas, monospace">Monospace</option>
+          </select>
+          <select id="fontSizeSelect" class="tb-select" title="Taille du texte">
+            <option value="2">Petit</option>
+            <option value="3" selected>Normal</option>
+            <option value="4">Moyen</option>
+            <option value="5">Grand</option>
+            <option value="6">Très grand</option>
+          </select>
+          <select id="lineHeightSelect" class="tb-select" title="Interligne">
+            <option value="1.35">1.35×</option>
+            <option value="1.72" selected>1.7×</option>
+            <option value="2.05">2.0×</option>
+            <option value="2.4">2.4×</option>
+          </select>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tactile" data-cmd="bold" title="Gras (Ctrl+B)"><b>G</b></button>
+          <button class="tb-btn tactile" data-cmd="italic" title="Italique (Ctrl+I)"><i>I</i></button>
+          <button class="tb-btn tactile" data-cmd="underline" title="Souligné (Ctrl+U)"><u>S</u></button>
+          <button class="tb-btn tactile" data-cmd="strikeThrough" title="Barré"><s>B</s></button>
+          <button class="tb-btn tactile" id="btnTextColor" title="Couleur du texte"><span style="border-bottom:2.5px solid var(--accent)">A</span></button>
+          <button class="tb-btn tactile" id="btnHighlightColor" title="Surligner le texte">🖍</button>
+          <button class="tb-btn tactile" data-cmd="removeFormat" title="Effacer la mise en forme">Tx</button>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tb-accent tactile" data-cmd="subscript" title="Indice (tapez _2 ou Ctrl+,)">x<sub>2</sub></button>
+          <button class="tb-btn tb-accent tactile" data-cmd="superscript" title="Exposant (tapez ^2 ou Ctrl+.)">x<sup>2</sup></button>
+          <button class="tb-btn tactile" id="btnSymbols" title="Palette d'indices & symboles">Ω</button>
+          <button class="tb-btn tactile" id="btnAsciiTitle" title="Insérer un titre ASCII">ASCII</button>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tactile" data-cmd="justifyLeft" title="Gauche">≡</button>
+          <button class="tb-btn tactile" data-cmd="justifyCenter" title="Centrer">≣</button>
+          <button class="tb-btn tactile" data-cmd="justifyRight" title="Droite">≢</button>
+          <button class="tb-btn tactile" data-cmd="justifyFull" title="Justifier">▤</button>
+          <button class="tb-btn tactile" data-cmd="outdent" title="Réduire retrait">⇤</button>
+          <button class="tb-btn tactile" data-cmd="indent" title="Augmenter retrait">⇥</button>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tactile" data-cmd="insertUnorderedList" title="Puces">•≡</button>
+          <button class="tb-btn tactile" data-cmd="insertOrderedList" title="Numéros">1.</button>
+          <button class="tb-btn tactile" id="btnWriteChecklist" title="Checklist interactive">☑</button>
+          <button class="tb-btn tactile" id="btnWriteCallout" title="Encadré Terracotta">❝</button>
+          <button class="tb-btn tactile" id="btnWriteLink" title="Insérer un lien">🔗</button>
+          <button class="tb-btn tactile" id="btnWriteImage" title="Insérer une image (ou glisser-déposer)">🖼</button>
+          <button class="tb-btn tactile" id="btnWriteTable" title="Insérer tableau">⊞</button>
+          <button class="tb-btn tactile" id="btnWriteHr" title="Ligne horizontale">—</button>
+          <button class="tb-btn tactile" id="btnWriteFind" title="Rechercher (Ctrl+F)">🔍</button>
+
+          <div class="ios-popover" id="symbolPopover">
+            <div style="font-size:11px;color:var(--text-secondary);font-weight:600">Indices, Exposants &amp; Symboles</div>
+            <div class="symbol-grid" id="symbolGrid"></div>
+          </div>
+
+          <div class="ios-popover" id="colorPopover" style="width:236px;left:360px">
+            <div style="font-size:11px;color:var(--text-secondary);font-weight:600" id="colorPopoverTitle">Couleur du texte</div>
+            <div class="swatch-grid" id="swatchGrid"></div>
+            <div class="custom-color-row">
+              <span>Couleur personnalisée</span>
+              <input type="color" class="custom-color-input" id="customColorInput" value="#7c6bff" />
+            </div>
+          </div>
+        </div>
+
+        <div class="find-bar hidden" id="findBar">
+          <input type="text" id="findInput" placeholder="Rechercher..." />
+          <input type="text" id="replaceInput" placeholder="Remplacer par..." />
+          <button class="pill-btn tactile" id="btnFindNext">Suivant</button>
+          <button class="pill-btn tactile" id="btnReplaceOne">Remplacer</button>
+          <button class="pill-btn tactile" id="btnReplaceAll">Tout</button>
+          <button class="tb-btn tactile" id="btnCloseFind">✕</button>
+        </div>
+
+        <div class="write-viewport" id="writeViewport">
+          <div class="paper" id="writeEditor" contenteditable="true" spellcheck="true"></div>
+        </div>
+
+        <footer class="statusbar">
+          <div class="status-metrics">
+            <span class="metric-pill"><strong id="wordCount">0</strong> mots</span>
+            <span class="metric-pill"><strong id="charCount">0</strong> car.</span>
+            <span class="metric-pill"><strong id="readTime">0 min</strong> lecture</span>
+          </div>
+          <div class="status-hint">
+            Tapez <code>/</code> pour insérer un bloc • Glissez une image • <code>_2</code> → <sub>2</sub>
+          </div>
+          <div class="zoom-group">
+            <input type="range" class="zoom-slider" id="writeZoom" min="75" max="135" value="100" />
+            <span id="zoomLabel">100%</span>
+          </div>
+        </footer>
+      </section>
+
+      <!-- SHEET VIEW -->
+      <section class="view" id="view-sheet">
+        <div class="drop-overlay" id="sheetDropOverlay">
+          <div class="drop-overlay-title">Déposez l'image dans la cellule</div>
+          <div class="drop-overlay-sub">Elle sera miniature dans la cellule sélectionnée</div>
+        </div>
+
+        <div class="app-topbar window-drag-zone">
+          <div class="app-topbar-group">
+            <button class="pill-btn tactile" data-back="hub">← Hub</button>
+            <input type="text" class="title-input" id="sheetTitle" value="Feuille de calcul" spellcheck="false" />
+          </div>
+          <div class="app-topbar-group">
+            <button class="tb-btn tactile" id="btnSheetBold" title="Gras"><b>G</b></button>
+            <button class="tb-btn tactile" id="btnSheetEuro" title="Formater en €">€</button>
+            <button class="tb-btn tactile" id="btnSheetPercent" title="Formater en %">%</button>
+            <button class="tb-btn tactile" id="btnSheetAutoSum" title="Somme rapide de la colonne">Σ</button>
+            <button class="tb-btn tactile" id="btnSheetSort" title="Trier la colonne A→Z">A↓Z</button>
+            <button class="tb-btn tactile" id="btnSheetImg" title="Insérer image dans cellule">🖼</button>
+            <div class="tb-divider"></div>
+            <button class="pill-btn tactile" id="btnSheetAddRow">+ Ligne</button>
+            <button class="pill-btn tactile" id="btnSheetPdf">PDF</button>
+            <button class="pill-btn pill-accent tactile" id="btnSheetCsv">Exporter CSV</button>
+          </div>
+        </div>
+        <div class="formula-bar">
+          <span class="cell-ref-badge" id="cellRefBadge">A1</span>
+          <input type="text" class="formula-input" id="formulaInput" placeholder="Valeur ou formule (=SUM(A1:A5), =AVG(B1:B4), =A1+B1*1.2)" />
+        </div>
+        <div class="sheet-viewport">
+          <table class="sheet-table" id="sheetTable"></table>
+        </div>
+      </section>
+
+      <!-- SLIDE VIEW -->
+      <section class="view" id="view-slide">
+        <div class="drop-overlay" id="slideDropOverlay">
+          <div class="drop-overlay-title">Déposez l'image sur la diapositive</div>
+          <div class="drop-overlay-sub">Intégration instantanée</div>
+        </div>
+
+        <div class="app-topbar window-drag-zone">
+          <div class="app-topbar-group">
+            <button class="pill-btn tactile" data-back="hub">← Hub</button>
+            <input type="text" class="title-input" id="slideTitle" value="Présentation" spellcheck="false" />
+          </div>
+          <div class="app-topbar-group">
+            <select id="slideThemeSelect" class="tb-select">
+              <option value="dark">Terracotta Dark</option>
+              <option value="ivory">Ivory Minimal</option>
+              <option value="midnight">Midnight Gradient</option>
+            </select>
+            <button class="pill-btn tactile" id="btnSlideImg">🖼 Image</button>
+            <button class="pill-btn tactile" id="btnDupSlide">Dupliquer</button>
+            <button class="pill-btn tactile" id="btnDelSlide">Suppr.</button>
+            <button class="pill-btn tactile" id="btnAddSlide">+ Diapo</button>
+            <button class="pill-btn pill-accent tactile" id="btnPresent">▶ Présenter</button>
+          </div>
+        </div>
+        <div class="slide-workspace">
+          <div class="slide-thumbs" id="slideThumbs"></div>
+          <div class="slide-stage">
+            <div class="slide-canvas" id="slideCanvas">
+              <div class="slide-title-edit" id="slideTitleEdit" contenteditable="true"></div>
+              <div class="slide-body-edit" id="slideBodyEdit" contenteditable="true"></div>
+              <img class="slide-img" id="slideImagePreview" style="display:none" alt="Illustration" />
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Universal iOS Right-Click Context Menu -->
+  <div class="ios-context-menu" id="iosContextMenu"></div>
+
+  <!-- Slash (/) Command Menu -->
+  <div class="slash-menu" id="slashMenu"></div>
+
+  <!-- Floating Image Resize Bar -->
+  <div class="img-float-bar" id="imgFloatBar">
+    <button class="tb-btn tactile" data-imgw="35%">35%</button>
+    <button class="tb-btn tactile" data-imgw="60%">60%</button>
+    <button class="tb-btn tactile" data-imgw="100%">100%</button>
+    <button class="tb-btn tactile" id="btnImgDelete" style="color:#f87171">Suppr.</button>
+  </div>
+
+  <!-- Spotlight Command Palette (Ctrl+K) -->
+  <div class="modal-backdrop" id="spotlightModal">
+    <div class="modal-card">
+      <input type="text" class="spotlight-input" id="spotlightInput" placeholder="Rechercher un document ou une action... (Échap pour fermer)" />
+      <div class="spotlight-list" id="spotlightList"></div>
+    </div>
+  </div>
+
+  <!-- Rename Modal -->
+  <div class="modal-backdrop" id="renameModal">
+    <div class="modal-card" style="max-width:400px">
+      <div style="font-size:15px;font-weight:600;margin-bottom:10px">Renommer le document</div>
+      <input type="text" class="spotlight-input" id="renameInput" placeholder="Nouveau nom..." />
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button class="pill-btn tactile" id="btnRenameCancel">Annuler</button>
+        <button class="pill-btn pill-accent tactile" id="btnRenameConfirm">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Page Setup Modal -->
+  <div class="modal-backdrop" id="pageSetupModal">
+    <div class="modal-card" style="max-width:440px">
+      <div style="font-size:15px;font-weight:600;margin-bottom:12px">Configuration de page</div>
+      <div style="display:flex;flex-direction:column;gap:12px;font-size:13px">
+        <label style="display:flex;justify-content:space-between;align-items:center">
+          <span>Format</span>
+          <select id="pgFormat" class="tb-select"><option value="a4">A4 (210×297 mm)</option><option value="letter">US Letter</option><option value="wide">Pleine largeur</option></select>
+        </label>
+        <label style="display:flex;justify-content:space-between;align-items:center">
+          <span>Orientation</span>
+          <select id="pgOrient" class="tb-select"><option value="portrait">Portrait</option><option value="landscape">Paysage</option></select>
+        </label>
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span>Marges personnalisées (mm)</span>
+            <div style="display:flex;gap:4px">
+              <button class="icon-pill-btn tactile" data-mpreset="10">10mm</button>
+              <button class="icon-pill-btn tactile" data-mpreset="20">20mm</button>
+              <button class="icon-pill-btn tactile" data-mpreset="30">30mm</button>
+            </div>
+          </div>
+          <div class="margin-grid">
+            <label class="margin-field"><span>Haut</span><input type="number" id="pgMTop" min="5" max="60" value="20" /></label>
+            <label class="margin-field"><span>Bas</span><input type="number" id="pgMBottom" min="5" max="60" value="20" /></label>
+            <label class="margin-field"><span>Gauche</span><input type="number" id="pgMLeft" min="5" max="60" value="22" /></label>
+            <label class="margin-field"><span>Droite</span><input type="number" id="pgMRight" min="5" max="60" value="22" /></label>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px">
+        <button class="pill-btn tactile" id="btnPageCancel">Fermer</button>
+        <button class="pill-btn pill-accent tactile" id="btnPageApply">Appliquer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal-card" style="max-width:440px">
+      <div style="font-size:15px;font-weight:600;margin-bottom:12px">Paramètres ClydeSuite</div>
+      <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+        <div class="settings-row">
+          <div><div style="font-weight:500">Micro-sons tactiles UI</div><div style="font-size:11px;color:var(--text-secondary)">Clics et transitions style Apple</div></div>
+          <button class="ios-switch on" id="swUiSound"></button>
+        </div>
+        <div class="settings-row">
+          <div><div style="font-weight:500">Bruit de touches clavier</div><div style="font-size:11px;color:var(--text-secondary)">Ou cliquez 7× sur « ClydeSuite »</div></div>
+          <button class="ios-switch" id="swKeySound"></button>
+        </div>
+        <div class="settings-row">
+          <div><div style="font-weight:500">Correcteur orthographique</div><div style="font-size:11px;color:var(--text-secondary)">Souligner les fautes pendant la frappe</div></div>
+          <button class="ios-switch on" id="swSpellcheck"></button>
+        </div>
+        <div class="settings-row">
+          <div><div style="font-weight:500">Papier clair par défaut</div><div style="font-size:11px;color:var(--text-secondary)">Feuille ivoire style Pages</div></div>
+          <button class="ios-switch" id="swLightPaper"></button>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px">
+        <button class="pill-btn pill-accent tactile" id="btnSettingsClose">Terminé</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ASCII Title Modal -->
+  <div class="modal-backdrop" id="asciiModal">
+    <div class="modal-card" style="max-width:540px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <span style="font-size:15px;font-weight:600">Générateur de titre ASCII</span>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)">
+          <span>Couleur</span>
+          <input type="color" class="custom-color-input" id="asciiColorInput" value="#7c6bff" />
+        </label>
+      </div>
+      <input type="text" class="spotlight-input" id="asciiTextInput" placeholder="Ex: CLYDE SUITE" maxlength="22" />
+      <pre id="asciiPreview" style="margin-top:10px;padding:12px;background:var(--bg-app);border:1px solid var(--border-subtle);border-radius:10px;color:var(--accent);font-family:var(--font-mono);font-size:11px;line-height:1.2;overflow-x:auto"></pre>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button class="pill-btn tactile" id="btnAsciiCancel">Annuler</button>
+        <button class="pill-btn pill-accent tactile" id="btnAsciiInsert">Insérer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Security Encryption / Decryption Modal -->
+  <div class="modal-backdrop" id="lockModal">
+    <div class="modal-card" style="max-width:400px">
+      <div style="font-size:15px;font-weight:600;margin-bottom:6px" id="lockModalTitle">Chiffrement AES-256-GCM</div>
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:12px" id="lockModalSub">Entrez un mot de passe (min. 4 caractères).</div>
+      <input type="password" class="spotlight-input" id="lockPasswordInput" placeholder="Mot de passe..." />
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button class="pill-btn tactile" id="btnLockCancel">Annuler</button>
+        <button class="pill-btn pill-accent tactile" id="btnLockConfirm">Confirmer</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
