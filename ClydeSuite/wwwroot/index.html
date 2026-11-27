@@ -78,6 +78,7 @@
               <p class="hub-sub">Glissez-déposez vos images, tapez <code>/</code> pour insérer des blocs, ou chiffrez en AES-256.</p>
             </div>
             <div class="hub-actions-row">
+              <button class="pill-btn tactile" id="btnHubJoinCollab">👥 Rejoindre un doc</button>
               <button class="pill-btn tactile" id="btnHubOpen">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                 Ouvrir un fichier
@@ -142,21 +143,24 @@
             <span class="save-pill" id="writeSavePill">Enregistré</span>
           </div>
           <div class="app-topbar-group">
+            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur ce document uniquement">👥 Collaborer</button>
             <button class="pill-btn tactile" id="btnPageSetup" title="Configuration de page (Marges, Orientation, Format)">⚙ Page</button>
             <button class="pill-btn tactile" id="btnWriteTheme" title="Papier clair / sombre">Papier</button>
             <button class="pill-btn tactile" id="btnWriteLock" title="Chiffrer en AES-256 (.clydelock)">🔒 Chiffrer</button>
-            <button class="pill-btn tactile" id="btnWriteExport" title="Exporter (.clyde, .html, .md, .txt)">Exporter ▾</button>
+            <button class="pill-btn tactile" id="btnWriteExport" title="Exporter (.docx, .html, .md, .txt, .clyde)">Exporter ▾</button>
             <button class="pill-btn pill-accent tactile" id="btnWritePdf">PDF</button>
           </div>
         </div>
 
-        <div class="ios-popover" id="exportPopover" style="left:auto;right:76px;top:50px;width:210px">
+        <div class="ios-popover" id="exportPopover" style="left:auto;right:76px;top:50px;width:230px">
           <div style="font-size:11px;color:var(--text-secondary);font-weight:600;margin-bottom:6px">Format d'exportation</div>
           <div style="display:flex;flex-direction:column;gap:3px">
-            <button class="ctx-item tactile" id="expClyde">Document (.clyde)</button>
+            <button class="ctx-item tactile" id="expDocx" style="color:var(--accent);font-weight:600">Word / LibreOffice (.docx)</button>
             <button class="ctx-item tactile" id="expHtml">Page Web (.html)</button>
             <button class="ctx-item tactile" id="expMd">Markdown (.md)</button>
             <button class="ctx-item tactile" id="expTxt">Texte brut (.txt)</button>
+            <div class="ctx-sep"></div>
+            <button class="ctx-item tactile" id="expClyde">Format ClydeWrite (.clyde)</button>
           </div>
         </div>
 
@@ -173,16 +177,30 @@
             <option value="PRE">Code</option>
           </select>
           <select id="fontFamilySelect" class="tb-select" title="Police">
-            <option value="Segoe UI Variable, sans-serif">Sans-Serif</option>
-            <option value="Georgia, Cambria, serif">Serif</option>
-            <option value="Cascadia Code, Consolas, monospace">Monospace</option>
+            <option value="Segoe UI Variable, sans-serif">Segoe UI (Apple/Sans)</option>
+            <option value="Inter, Arial, sans-serif">Inter / Arial</option>
+            <option value="Georgia, serif">Georgia (Serif)</option>
+            <option value="Cambria, serif">Cambria</option>
+            <option value="Times New Roman, serif">Times New Roman</option>
+            <option value="Garamond, Georgia, serif">Garamond</option>
+            <option value="Cascadia Code, monospace">Cascadia Code</option>
+            <option value="Consolas, monospace">Consolas (Mono)</option>
           </select>
-          <select id="fontSizeSelect" class="tb-select" title="Taille du texte">
-            <option value="2">Petit</option>
-            <option value="3" selected>Normal</option>
-            <option value="4">Moyen</option>
-            <option value="5">Grand</option>
-            <option value="6">Très grand</option>
+          <select id="fontSizeSelect" class="tb-select" title="Taille (pt)">
+            <option value="8pt">8 pt</option>
+            <option value="9pt">9 pt</option>
+            <option value="10pt">10 pt</option>
+            <option value="11pt" selected>11 pt</option>
+            <option value="12pt">12 pt</option>
+            <option value="14pt">14 pt</option>
+            <option value="16pt">16 pt</option>
+            <option value="18pt">18 pt</option>
+            <option value="20pt">20 pt</option>
+            <option value="24pt">24 pt</option>
+            <option value="28pt">28 pt</option>
+            <option value="36pt">36 pt</option>
+            <option value="48pt">48 pt</option>
+            <option value="72pt">72 pt</option>
           </select>
           <select id="lineHeightSelect" class="tb-select" title="Interligne">
             <option value="1.35">1.35×</option>
@@ -214,7 +232,11 @@
           <button class="tb-btn tactile" data-cmd="insertUnorderedList" title="Puces">•≡</button>
           <button class="tb-btn tactile" data-cmd="insertOrderedList" title="Numéros">1.</button>
           <button class="tb-btn tactile" id="btnWriteChecklist" title="Checklist interactive">☑</button>
-          <button class="tb-btn tactile" id="btnWriteCallout" title="Encadré Terracotta">❝</button>
+          <button class="tb-btn tactile" id="btnWriteToggle" title="Titre / bloc déployable (Notion)">▸</button>
+          <button class="tb-btn tactile" id="btnWriteDef" title="Bloc Définition">🏷</button>
+          <button class="tb-btn tactile" id="btnWriteTag" title="Étiquette colorée (clic pour changer de couleur)">◈</button>
+          <button class="tb-btn tactile" id="btnWriteCols" title="2 Colonnes côte à côte">▥</button>
+          <button class="tb-btn tactile" id="btnWriteCallout" title="Encadré note">❝</button>
           <button class="tb-btn tactile" id="btnWriteLink" title="Insérer un lien">🔗</button>
           <button class="tb-btn tactile" id="btnWriteImage" title="Insérer une image (ou glisser-déposer)">🖼</button>
           <button class="tb-btn tactile" id="btnWriteTable" title="Insérer tableau">⊞</button>
@@ -246,11 +268,17 @@
         </div>
 
         <div class="write-viewport" id="writeViewport">
-          <div class="paper" id="writeEditor" contenteditable="true" spellcheck="true"></div>
+          <div class="pages-container" id="writeEditor"></div>
+        </div>
+
+        <!-- AI-Style Expandable Page Navigation Rail -->
+        <div class="page-rail" id="pageRail">
+          <div class="page-rail-items" id="pageRailItems"></div>
         </div>
 
         <footer class="statusbar">
           <div class="status-metrics">
+            <span class="metric-pill" id="pageCountPill">Page 1</span>
             <span class="metric-pill"><strong id="wordCount">0</strong> mots</span>
             <span class="metric-pill"><strong id="charCount">0</strong> car.</span>
             <span class="metric-pill"><strong id="readTime">0 min</strong> lecture</span>
@@ -278,24 +306,53 @@
             <input type="text" class="title-input" id="sheetTitle" value="Feuille de calcul" spellcheck="false" />
           </div>
           <div class="app-topbar-group">
-            <button class="tb-btn tactile" id="btnSheetBold" title="Gras"><b>G</b></button>
-            <button class="tb-btn tactile" id="btnSheetEuro" title="Formater en €">€</button>
-            <button class="tb-btn tactile" id="btnSheetPercent" title="Formater en %">%</button>
-            <button class="tb-btn tactile" id="btnSheetAutoSum" title="Somme rapide de la colonne">Σ</button>
-            <button class="tb-btn tactile" id="btnSheetSort" title="Trier la colonne A→Z">A↓Z</button>
-            <button class="tb-btn tactile" id="btnSheetImg" title="Insérer image dans cellule">🖼</button>
-            <div class="tb-divider"></div>
-            <button class="pill-btn tactile" id="btnSheetAddRow">+ Ligne</button>
+            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur ce classeur uniquement">👥 Collaborer</button>
+            <button class="pill-btn tactile" id="btnSheetChart" title="Générer un graphique sur la sélection">📊 Graphique</button>
+            <button class="pill-btn tactile" id="btnSheetCond" title="Mise en forme conditionnelle">🎨 Cond.</button>
+            <button class="pill-btn tactile" id="btnSheetFreeze" title="Figer la ligne 1">❄ Figer</button>
             <button class="pill-btn tactile" id="btnSheetPdf">PDF</button>
-            <button class="pill-btn pill-accent tactile" id="btnSheetCsv">Exporter CSV</button>
+            <button class="pill-btn tactile" id="btnSheetCsv">CSV</button>
+            <button class="pill-btn pill-accent tactile" id="btnSheetXlsx" title="Exporter au format Excel (.xlsx)">Excel .xlsx</button>
           </div>
+        </div>
+        <div class="toolbar">
+          <button class="tb-btn tactile" id="btnSheetUndo" title="Annuler (Ctrl+Z)">↶</button>
+          <button class="tb-btn tactile" id="btnSheetRedo" title="Rétablir (Ctrl+Y)">↷</button>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tactile" id="btnSheetBold" title="Gras"><b>G</b></button>
+          <button class="tb-btn tactile" id="btnSheetItalic" title="Italique"><i>I</i></button>
+          <button class="tb-btn tactile" id="btnSheetUnderline" title="Souligné"><u>S</u></button>
+          <input type="color" class="custom-color-input" id="sheetTextColor" value="#f2f0eb" title="Couleur du texte" />
+          <input type="color" class="custom-color-input" id="sheetBgColor" value="#242421" title="Couleur de fond" />
+          <div class="tb-divider"></div>
+          <button class="tb-btn tactile" id="btnSheetAlignL" title="Aligner à gauche">≡</button>
+          <button class="tb-btn tactile" id="btnSheetAlignC" title="Centrer">≣</button>
+          <button class="tb-btn tactile" id="btnSheetAlignR" title="Aligner à droite">≢</button>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tactile" id="btnSheetEuro" title="Euro (€)">€</button>
+          <button class="tb-btn tactile" id="btnSheetPercent" title="Pourcentage (%)">%</button>
+          <button class="tb-btn tactile" id="btnSheetDec" title="2 Décimales (.00)">.00</button>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tb-accent tactile" id="btnSheetAutoSum" title="Somme rapide (Σ)">Σ</button>
+          <button class="tb-btn tactile" id="btnSheetSort" title="Trier A→Z">A↓Z</button>
+          <button class="tb-btn tactile" id="btnSheetSortDesc" title="Trier Z→A">Z↑A</button>
+          <button class="tb-btn tactile" id="btnSheetImg" title="Insérer image">🖼</button>
+          <div class="tb-divider"></div>
+          <button class="tb-btn tactile" id="btnSheetAddRow" title="Ajouter 10 lignes">+ Ligne</button>
+          <button class="tb-btn tactile" id="btnSheetAddCol" title="Ajouter une colonne">+ Col</button>
+          <input type="text" id="sheetFilterInput" class="title-input" placeholder="🔍 Filtrer lignes..." style="min-width:130px;font-size:12px;background:var(--bg-elevated);padding:3px 9px" />
         </div>
         <div class="formula-bar">
           <span class="cell-ref-badge" id="cellRefBadge">A1</span>
-          <input type="text" class="formula-input" id="formulaInput" placeholder="Valeur ou formule (=SUM(A1:A5), =AVG(B1:B4), =A1+B1*1.2)" />
+          <input type="text" class="formula-input" id="formulaInput" placeholder="Valeur ou formule (=SUM(A1:A5), =IF(B2>100,&quot;OK&quot;,&quot;Bas&quot;), =VLOOKUP(...), =Feuille2!A1)" />
+          <div class="formula-suggest" id="formulaSuggest"></div>
         </div>
         <div class="sheet-viewport">
           <table class="sheet-table" id="sheetTable"></table>
+        </div>
+        <div class="sheet-bottom-bar">
+          <div class="sheet-tabs-bar" id="sheetTabsBar"></div>
+          <div class="sheet-stats-bar" id="sheetStatsBar">Prêt</div>
         </div>
       </section>
 
@@ -312,6 +369,7 @@
             <input type="text" class="title-input" id="slideTitle" value="Présentation" spellcheck="false" />
           </div>
           <div class="app-topbar-group">
+            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur cette présentation uniquement">👥 Collaborer</button>
             <select id="slideThemeSelect" class="tb-select">
               <option value="dark">Terracotta Dark</option>
               <option value="ivory">Ivory Minimal</option>
@@ -321,6 +379,7 @@
             <button class="pill-btn tactile" id="btnDupSlide">Dupliquer</button>
             <button class="pill-btn tactile" id="btnDelSlide">Suppr.</button>
             <button class="pill-btn tactile" id="btnAddSlide">+ Diapo</button>
+            <button class="pill-btn tactile" id="btnSlidePptx" title="Exporter en PowerPoint (.pptx)">.pptx</button>
             <button class="pill-btn pill-accent tactile" id="btnPresent">▶ Présenter</button>
           </div>
         </div>
@@ -341,8 +400,29 @@
   <!-- Universal iOS Right-Click Context Menu -->
   <div class="ios-context-menu" id="iosContextMenu"></div>
 
+  <!-- Hover Definition Tooltip -->
+  <div class="def-hover-tooltip" id="defHoverTooltip">
+    <div class="def-tooltip-word" id="defTooltipWord"></div>
+    <div class="def-tooltip-body" id="defTooltipBody"></div>
+  </div>
+
+  <!-- Definition Chip Modal -->
+  <div class="modal-backdrop" id="defModal">
+    <div class="modal-card" style="max-width:420px">
+      <div style="font-size:15px;font-weight:600;margin-bottom:10px">Étiquette de définition (au survol)</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <input type="text" class="spotlight-input" id="defWordInput" placeholder="Mot ou terme (ex: Entropie)" />
+        <textarea class="spotlight-input" id="defTextInput" rows="3" placeholder="Définition affichée quand on survole l'étiquette..."></textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button class="pill-btn tactile" id="btnDefCancel">Annuler</button>
+        <button class="pill-btn pill-accent tactile" id="btnDefSave">Insérer</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Slash (/) Command Menu -->
-  <div class="slash-menu" id="slashMenu"></div>
+  <div class="slash-menu" id="slashMenu" style="max-height:290px;overflow-y:auto"></div>
 
   <!-- Floating Image Resize Bar -->
   <div class="img-float-bar" id="imgFloatBar">
@@ -469,6 +549,107 @@
     </div>
   </div>
 
+  <!-- Sheet Chart Modal -->
+  <div class="modal-backdrop" id="chartModal">
+    <div class="modal-card" style="max-width:600px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <span style="font-size:15px;font-weight:600">Graphique dynamique (<span id="chartRangeLabel">A1:B5</span>)</span>
+        <div class="segmented-bar" id="chartTypeBar">
+          <button class="seg-btn tactile active" data-ctype="bar">Barres</button>
+          <button class="seg-btn tactile" data-ctype="line">Courbe</button>
+          <button class="seg-btn tactile" data-ctype="donut">Secteurs</button>
+        </div>
+      </div>
+      <div class="chart-box" id="chartContainer"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button class="pill-btn pill-accent tactile" id="btnChartClose">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sheet Conditional Formatting Modal -->
+  <div class="modal-backdrop" id="condModal">
+    <div class="modal-card" style="max-width:400px">
+      <div style="font-size:15px;font-weight:600;margin-bottom:10px">Mise en forme conditionnelle</div>
+      <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+        <button class="pill-btn tactile" id="condDataBars">📊 Barres de progression sur la plage</button>
+        <button class="pill-btn tactile" id="condHeatScale">🌡 Dégradé Vert → Rouge</button>
+        <div style="display:flex;gap:6px;align-items:center">
+          <span style="font-size:12px">Si &gt;</span>
+          <input type="number" id="condThreshold" class="spotlight-input" value="100" style="padding:6px 10px" />
+          <button class="pill-btn pill-accent tactile" id="condGreater">Appliquer</button>
+        </div>
+        <button class="pill-btn tactile" id="condClear" style="color:#f87171">Effacer les règles</button>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px">
+        <button class="pill-btn tactile" id="btnCondClose">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scoped Single-Document Collaboration Modal -->
+  <div class="modal-backdrop" id="collabModal">
+    <div class="modal-card" style="max-width:460px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <span style="font-size:15px;font-weight:600">Collaboration en direct (Document lié)</span>
+        <span class="save-pill" id="collabStatusPill">Hors ligne</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:12px" id="collabScopeNote">
+        Seul le document actif est partagé. Vos autres fichiers restent 100 % privés.
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <label style="font-size:12px;color:var(--text-secondary)">Votre pseudo
+          <input type="text" class="spotlight-input" id="collabUserInput" value="Moi" style="margin-top:4px;padding:8px 12px" />
+        </label>
+
+        <div id="collabInactivePane" style="display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-secondary)">
+            <span>Accès par défaut des invités</span>
+            <select id="collabDefaultRole" class="tb-select">
+              <option value="editor" selected>Éditeur (peut modifier)</option>
+              <option value="viewer">Lecteur seul</option>
+            </select>
+          </div>
+          <button class="pill-btn pill-accent tactile" id="btnCollabHost" style="justify-content:center;padding:9px">Créer un lien de partage</button>
+          <div style="text-align:center;font-size:11px;color:var(--text-muted)">— ou coller un lien d'invitation —</div>
+          <div style="display:flex;gap:6px">
+            <input type="text" class="spotlight-input" id="collabCodeInput" placeholder="Lien : clydesuite://join/..." style="padding:8px 12px;font-family:var(--font-mono);font-size:12px" />
+            <button class="pill-btn tactile" id="btnCollabJoin">Rejoindre</button>
+          </div>
+        </div>
+
+        <div id="collabActivePane" style="display:none;flex-direction:column;gap:10px;background:var(--bg-app);padding:12px;border-radius:12px;border:1px solid var(--border-subtle)">
+          <div id="collabCodeBox" style="display:none;flex-direction:column;gap:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-size:11px;color:var(--text-secondary)">Lien d'invitation du document :</span>
+              <select id="collabLiveDefaultRole" class="tb-select" style="font-size:11px;padding:2px 6px" title="Autorisation des nouveaux arrivants">
+                <option value="editor">Nouveaux : Éditeur</option>
+                <option value="viewer">Nouveaux : Lecteur</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <input type="text" readonly id="collabInviteText" class="spotlight-input" style="flex:1;padding:6px 10px;color:var(--accent);font-family:var(--font-mono);font-size:11.5px" />
+              <button class="pill-btn tactile" id="btnCopyInvite">Copier le lien</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--text-muted)">
+              <span>Même PC : <code id="collabLocalText" style="user-select:text;max-width:220px;display:inline-block;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom"></code></span>
+              <button class="icon-pill-btn tactile" id="btnCopyLocal" style="height:22px;font-size:10px">Copier</button>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px">Personnes présentes &amp; autorisations :</div>
+            <div id="collabPeersList" style="display:flex;flex-direction:column;gap:5px"></div>
+          </div>
+          <button class="pill-btn tactile" id="btnCollabStop" style="color:#f87171;justify-content:center">Quitter / Arrêter le partage</button>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px">
+        <button class="pill-btn tactile" id="btnCollabClose">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="sheet.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -39,6 +39,8 @@
         document.getElementById('ramValue').textContent = `${msg.privateMb} Mo`;
       } else if (msg.action === 'fileOpened') {
         importOpenedFile(msg);
+      } else if (msg.action === 'xlsxOpened') {
+        importOpenedXlsx(msg);
       } else if (msg.action === 'promptDecrypt') {
         openLockModal('decrypt', msg.path, `Déverrouiller « ${msg.name} »`);
       } else if (msg.action === 'fileSaved') {
@@ -50,6 +52,31 @@
       } else if (msg.action === 'error') {
         playSound('error');
         showToast(msg.message || 'Une erreur est survenue');
+      } else if (msg.action === 'collabStarted') {
+        onCollabStarted(msg);
+      } else if (msg.action === 'collabJoined') {
+        onCollabJoined(msg);
+      } else if (msg.action === 'collabRemoteSync') {
+        onCollabRemoteSync(msg);
+      } else if (msg.action === 'collabPeers') {
+        collabState.peers = msg.peers || [];
+        updateCollabUi();
+      } else if (msg.action === 'collabMyRoleChanged') {
+        collabState.myRole = msg.myRole || 'viewer';
+        applyCollabReadOnly();
+        updateCollabUi();
+        showToast(collabState.myRole === 'editor' ? 'Accès Éditeur accordé' : 'Passé en Lecture seule');
+      } else if (msg.action === 'startupCollabLink') {
+        document.getElementById('collabCodeInput').value = msg.link || '';
+        openCollabModal(false);
+        showToast('Lien détecté — cliquez sur Rejoindre');
+      } else if (msg.action === 'collabError') {
+        playSound('error');
+        showToast(msg.message || 'Erreur collaboration');
+        resetCollabState();
+      } else if (msg.action === 'collabDisconnected') {
+        showToast('Session de collaboration terminée');
+        resetCollabState();
       }
     });
   }
@@ -141,7 +168,7 @@
   function syncSettingsUi() {
     swUiSound?.classList.toggle('on', soundEnabled);
     swKeySound?.classList.toggle('on', keySoundEnabled);
-    swSpellcheck?.classList.toggle('on', writeEditor.spellcheck);
+    swSpellcheck?.classList.toggle('on', spellcheckEnabled);
     swLightPaper?.classList.toggle('on', document.body.classList.contains('paper-light'));
   }
 
@@ -165,7 +192,8 @@
     showToast(keySoundEnabled ? 'Sons clavier activés' : 'Sons clavier désactivés');
   });
   swSpellcheck?.addEventListener('click', () => {
-    writeEditor.spellcheck = !writeEditor.spellcheck;
+    spellcheckEnabled = !spellcheckEnabled;
+    getPages().forEach(p => { p.spellcheck = spellcheckEnabled; });
     syncSettingsUi();
   });
   swLightPaper?.addEventListener('click', () => {
@@ -191,6 +219,8 @@
   });
 
   document.addEventListener('keydown', (e) => {
+    if (e.repeat) return;
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     if (!e.ctrlKey && !e.altKey && !e.metaKey && e.target.closest('#writeEditor, #sheetTable, #slideTitleEdit, #slideBodyEdit')) {
       playKeySound(e.key === 'Enter' || e.key === ' ');
     }
@@ -281,21 +311,14 @@
     const maxW = target === 'sheet' ? 240 : 1200;
     processImageFile(file, maxW, (dataUrl) => {
       if (target === 'write') {
-        writeEditor.focus();
+        focusWriteEditor();
         document.execCommand('insertHTML', false, `<img class="clyde-img" src="${dataUrl}" style="width:65%" alt="Image" /><p><br></p>`);
         writeEditor.dispatchEvent(new Event('input'));
         playSound('save');
         showToast('Image insérée dans le texte');
       } else if (target === 'sheet') {
-        const item = items.find(i => i.id === activeId);
-        if (!item) return;
-        const ref = targetCellRef || selectedCell;
-        if (!item.images) item.images = {};
-        item.images[ref] = dataUrl;
-        delete item.cells[ref];
-        item.updatedAt = Date.now();
-        scheduleSave();
-        renderSheetGrid(item);
+        const ref = targetCellRef || window.ClydeSheet.getAnchor();
+        window.ClydeSheet.setImage(ref, dataUrl);
         playSound('save');
         showToast(`Image insérée en ${ref}`);
       } else if (target === 'slide') {
@@ -346,12 +369,23 @@
     localStorage.setItem(STORE_KEY, JSON.stringify(items));
   }
 
+  let applyingRemoteCollab = false;
+  let collabSyncTimer = null;
+
   function scheduleSave(onDone) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       persistNow();
       if (onDone) onDone();
     }, 350);
+
+    if (collabState.active && activeId === collabState.docId && !applyingRemoteCollab) {
+      clearTimeout(collabSyncTimer);
+      collabSyncTimer = setTimeout(() => {
+        const doc = items.find(i => i.id === collabState.docId);
+        if (doc) postNative({ action: 'collabSync', docId: doc.id, doc });
+      }, 180);
+    }
   }
 
   // --- Navigation ---
@@ -479,7 +513,10 @@
           if (cIdx < 12) cells[String.fromCharCode(65 + cIdx) + (rIdx + 1)] = val;
         });
       });
-      const it = { id: `s_${Date.now()}`, type: 'sheet', title: msg.name || 'Import CSV', updatedAt: Date.now(), pinned: false, rows: Math.max(24, lines.length + 4), cells, styles: {}, images: {} };
+      const it = {
+        id: `s_${Date.now()}`, type: 'sheet', title: msg.name || 'Import CSV', updatedAt: Date.now(), pinned: false,
+        sheets: [{ name: 'Feuille 1', cells, styles: {}, images: {}, cols: 16, rows: Math.max(35, lines.length + 5), frozenRow: false, condRules: [] }]
+      };
       items.unshift(it);
       persistNow();
       openItem(it.id);
@@ -498,6 +535,213 @@
     showToast('Document ouvert');
   }
 
+  function importOpenedXlsx(msg) {
+    const sheets = (msg.sheets || []).map(s => ({
+      name: s.name || 'Feuille',
+      cells: s.cells || {},
+      styles: {}, images: {}, cols: 20, rows: 45, frozenRow: false, condRules: []
+    }));
+    const it = { id: `s_${Date.now()}`, type: 'sheet', title: msg.name || 'Classeur Excel', updatedAt: Date.now(), pinned: false, sheets };
+    items.unshift(it);
+    persistNow();
+    openItem(it.id);
+    showToast(`Excel importé (${sheets.length} feuille${sheets.length > 1 ? 's' : ''})`);
+  }
+
+  // --- Scoped Single-Document Collaboration (Links + Role Permissions) ---
+  const collabModal = document.getElementById('collabModal');
+  const collabState = { active: false, role: null, myRole: 'editor', docId: null, inviteLink: '', localLink: '', peers: [] };
+
+  function isReadOnlyHere() {
+    return collabState.active && activeId === collabState.docId && collabState.role === 'guest' && collabState.myRole !== 'editor';
+  }
+
+  function applyCollabReadOnly() {
+    const ro = isReadOnlyHere();
+    getPages().forEach(p => { p.contentEditable = ro ? 'false' : 'true'; });
+    document.getElementById('writeTitle').readOnly = ro;
+    document.getElementById('sheetTitle').readOnly = ro;
+    document.getElementById('slideTitle').readOnly = ro;
+    document.getElementById('slideTitleEdit').contentEditable = ro ? 'false' : 'true';
+    document.getElementById('slideBodyEdit').contentEditable = ro ? 'false' : 'true';
+    window.ClydeSheet?.setReadOnly?.(ro);
+  }
+
+  function updateCollabUi() {
+    const isLive = collabState.active;
+    document.getElementById('collabStatusPill').textContent = isLive
+      ? (collabState.role === 'host' ? `Hôte • ${collabState.peers.length} en ligne` : (collabState.myRole === 'editor' ? 'Éditeur' : 'Lecteur seul'))
+      : 'Hors ligne';
+    document.getElementById('collabInactivePane').style.display = isLive ? 'none' : 'flex';
+    document.getElementById('collabActivePane').style.display = isLive ? 'flex' : 'none';
+    document.getElementById('collabCodeBox').style.display = (isLive && collabState.role === 'host') ? 'flex' : 'none';
+    document.getElementById('collabInviteText').value = collabState.inviteLink || '';
+    document.getElementById('collabLocalText').textContent = collabState.localLink || '';
+
+    const peersEl = document.getElementById('collabPeersList');
+    peersEl.innerHTML = '';
+    collabState.peers.forEach(p => {
+      const row = document.createElement('div');
+      row.className = 'collab-peer-row';
+      const isHostRow = p.role === 'host';
+      const roleLabel = isHostRow ? 'Hôte' : (p.role === 'editor' ? 'Éditeur' : 'Lecteur');
+      let controlsHtml = `<span class="save-pill">${roleLabel}</span>`;
+      if (collabState.role === 'host' && !isHostRow) {
+        controlsHtml = `
+          <div style="display:flex;gap:4px;align-items:center">
+            <button class="icon-pill-btn tactile" data-toggle-role="${escapeHtml(p.id)}" data-cur="${p.role}">${p.role === 'editor' ? 'Éditeur ⇄' : 'Lecteur ⇄'}</button>
+            <button class="icon-pill-btn tactile" data-kick-peer="${escapeHtml(p.id)}" style="color:#f87171" title="Retirer">×</button>
+          </div>`;
+      }
+      row.innerHTML = `<span><span style="color:var(--green)">●</span> ${escapeHtml(p.name)}</span>${controlsHtml}`;
+      peersEl.appendChild(row);
+    });
+
+    document.querySelectorAll('.btn-collab').forEach(btn => {
+      const sameDoc = isLive && activeId === collabState.docId;
+      btn.classList.toggle('live', sameDoc);
+      btn.textContent = sameDoc
+        ? (collabState.myRole === 'viewer' ? `👁 Lecture (${collabState.peers.length})` : `👥 ${collabState.peers.length} en ligne`)
+        : '👥 Collaborer';
+    });
+  }
+
+  document.getElementById('collabPeersList')?.addEventListener('click', (e) => {
+    const toggleBtn = e.target.closest('[data-toggle-role]');
+    if (toggleBtn) {
+      const nextRole = toggleBtn.dataset.cur === 'editor' ? 'viewer' : 'editor';
+      postNative({ action: 'collabSetRole', peerId: toggleBtn.dataset.toggleRole, role: nextRole });
+      return;
+    }
+    const kickBtn = e.target.closest('[data-kick-peer]');
+    if (kickBtn) postNative({ action: 'collabKick', peerId: kickBtn.dataset.kickPeer });
+  });
+
+  document.getElementById('collabLiveDefaultRole')?.addEventListener('change', (e) => {
+    postNative({ action: 'collabSetDefaultRole', role: e.target.value });
+  });
+
+  function resetCollabState() {
+    collabState.active = false;
+    collabState.role = null;
+    collabState.myRole = 'editor';
+    collabState.docId = null;
+    collabState.inviteLink = '';
+    collabState.localLink = '';
+    collabState.peers = [];
+    applyCollabReadOnly();
+    updateCollabUi();
+  }
+
+  function openCollabModal(allowHost = true) {
+    document.getElementById('btnCollabHost').style.display = allowHost && activeId ? 'inline-flex' : 'none';
+    updateCollabUi();
+    collabModal.classList.add('open');
+  }
+
+  document.querySelectorAll('.btn-collab').forEach(b => b.addEventListener('click', () => openCollabModal(true)));
+  document.getElementById('btnHubJoinCollab')?.addEventListener('click', () => openCollabModal(false));
+  document.getElementById('btnCollabClose')?.addEventListener('click', () => collabModal.classList.remove('open'));
+
+  document.getElementById('btnCollabHost')?.addEventListener('click', () => {
+    const doc = items.find(i => i.id === activeId);
+    if (!doc) return;
+    const userName = document.getElementById('collabUserInput').value.trim() || 'Hôte';
+    const defaultRole = document.getElementById('collabDefaultRole').value || 'editor';
+    document.getElementById('collabLiveDefaultRole').value = defaultRole;
+    postNative({ action: 'collabHost', docId: doc.id, doc, userName, defaultRole });
+  });
+
+  document.getElementById('btnCollabJoin')?.addEventListener('click', () => {
+    const code = document.getElementById('collabCodeInput').value.trim();
+    const userName = document.getElementById('collabUserInput').value.trim() || 'Invité';
+    if (!code) { showToast('Collez un lien d’invitation'); return; }
+    postNative({ action: 'collabJoin', code, userName });
+  });
+
+  document.getElementById('btnCopyInvite')?.addEventListener('click', () => {
+    navigator.clipboard?.writeText(collabState.inviteLink);
+    showToast('Lien d’invitation copié !');
+  });
+  document.getElementById('btnCopyLocal')?.addEventListener('click', () => {
+    navigator.clipboard?.writeText(collabState.localLink);
+    showToast('Lien local copié !');
+  });
+
+  document.getElementById('btnCollabStop')?.addEventListener('click', () => {
+    postNative({ action: 'collabLeave' });
+    resetCollabState();
+    collabModal.classList.remove('open');
+    showToast('Partage arrêté');
+  });
+
+  function onCollabStarted(msg) {
+    collabState.active = true;
+    collabState.role = 'host';
+    collabState.myRole = 'editor';
+    collabState.docId = msg.docId;
+    collabState.inviteLink = msg.inviteLink || '';
+    collabState.localLink = msg.localLink || '';
+    collabState.peers = msg.peers || [];
+    updateCollabUi();
+    playSound('save');
+    showToast('Lien de partage prêt !');
+  }
+
+  function onCollabJoined(msg) {
+    const shared = msg.doc;
+    if (!shared || !shared.id) return;
+    if (shared.type === 'write' && shared.content) shared.content = sanitizeHtml(shared.content);
+
+    const existingIdx = items.findIndex(i => i.id === shared.id);
+    if (existingIdx >= 0) items[existingIdx] = shared;
+    else items.unshift(shared);
+    persistNow();
+
+    collabState.active = true;
+    collabState.role = 'guest';
+    collabState.myRole = msg.myRole || 'editor';
+    collabState.docId = shared.id;
+    collabState.peers = msg.peers || [];
+    collabModal.classList.remove('open');
+    openItem(shared.id);
+    applyCollabReadOnly();
+    updateCollabUi();
+    playSound('save');
+    showToast(`Connecté (${collabState.myRole === 'editor' ? 'Éditeur' : 'Lecteur seul'})`);
+  }
+
+  function onCollabRemoteSync(msg) {
+    if (!collabState.active || msg.docId !== collabState.docId || !msg.doc) return;
+    const remote = msg.doc;
+    if (remote.type === 'write' && remote.content) remote.content = sanitizeHtml(remote.content);
+
+    const idx = items.findIndex(i => i.id === msg.docId);
+    if (idx < 0) return;
+    items[idx] = remote;
+    persistNow();
+
+    if (activeId !== msg.docId) return;
+    applyingRemoteCollab = true;
+    try {
+      if (remote.type === 'write') {
+        writeTitle.value = remote.title;
+        if (getWriteHtml() !== remote.content) {
+          setWriteHtml(remote.content);
+          updateWriteMetrics();
+        }
+        writeSavePill.textContent = `Modifié par ${msg.sender}`;
+      } else if (remote.type === 'sheet') {
+        window.ClydeSheet.open(remote);
+      } else if (remote.type === 'slide') {
+        openSlide(remote);
+      }
+      applyCollabReadOnly();
+    } finally {
+      applyingRemoteCollab = false;
+    }
+  }
+
   function openItem(id) {
     const item = items.find(i => i.id === id);
     if (!item) return;
@@ -506,6 +750,8 @@
     if (item.type === 'write') openWrite(item);
     if (item.type === 'sheet') openSheet(item);
     if (item.type === 'slide') openSlide(item);
+    applyCollabReadOnly();
+    updateCollabUi();
   }
 
   // --- Universal Apple / iOS Right-Click Context Menu ---
@@ -583,20 +829,7 @@
     // 3. Inside ClydeSheet cell
     const cellEl = e.target.closest('#sheetTable td[data-ref]');
     if (cellEl) {
-      const ref = cellEl.dataset.ref;
-      selectedCell = ref;
-      cellRefBadge.textContent = ref;
-      const item = items.find(i => i.id === activeId);
-      showContextMenu(e.clientX, e.clientY, [
-        { label: `Copier ${ref}`, kbd: 'Ctrl+C', run: () => { navigator.clipboard?.writeText(cellEl.textContent); showToast('Cellule copiée'); } },
-        { label: 'Coller', kbd: 'Ctrl+V', run: async () => { if (!item) return; const t = await navigator.clipboard.readText(); item.cells[ref] = t; scheduleSave(); renderSheetGrid(item); } },
-        '---',
-        { label: 'Gras / Normal', run: () => toggleSheetBold(ref) },
-        { label: 'Insérer =SUM auto', run: () => autoSumColumn(ref) },
-        { label: 'Insérer une image ici', run: () => triggerImagePicker('sheet') },
-        '---',
-        { label: 'Effacer la cellule', danger: true, run: () => { if (!item) return; delete item.cells[ref]; if (item.images) delete item.images[ref]; scheduleSave(); renderSheetGrid(item); } }
-      ]);
+      showContextMenu(e.clientX, e.clientY, window.ClydeSheet.contextActions(cellEl.dataset.ref));
       return;
     }
 
@@ -662,14 +895,311 @@
     renameModal.classList.remove('open');
   });
 
-  // --- CLYDEWRITE ---
+  // --- CLYDEWRITE (True Multi-Page Sheets + Tab Indent + Page Rail) ---
   const writeEditor = document.getElementById('writeEditor');
+  const writeViewport = document.getElementById('writeViewport');
   const writeTitle = document.getElementById('writeTitle');
   const writeSavePill = document.getElementById('writeSavePill');
   const findBar = document.getElementById('findBar');
   const symbolPopover = document.getElementById('symbolPopover');
   const slashMenu = document.getElementById('slashMenu');
   const imgFloatBar = document.getElementById('imgFloatBar');
+  const pageRailItems = document.getElementById('pageRailItems');
+  let spellcheckEnabled = true;
+  let lastFocusedPage = null;
+  let currentLineHeight = '1.72';
+
+  function getPages() {
+    return [...writeEditor.querySelectorAll('.clyde-page-inner')];
+  }
+
+  function getActivePage() {
+    const active = document.activeElement?.closest?.('.clyde-page-inner');
+    if (active && writeEditor.contains(active)) return active;
+    if (lastFocusedPage && writeEditor.contains(lastFocusedPage)) return lastFocusedPage;
+    return getPages()[0];
+  }
+
+  function focusWriteEditor() {
+    const p = getActivePage();
+    if (p) p.focus();
+  }
+
+  function placeCaretAtStart(el) {
+    el.focus();
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(true);
+    const s = window.getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+  }
+
+  function stylePageEl(innerEl, cfg) {
+    const sheetEl = innerEl.parentElement;
+    if (!sheetEl) return;
+    const c = cfg || items.find(i => i.id === activeId)?.pageConfig || { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22 };
+    sheetEl.classList.remove('fmt-a4', 'fmt-letter', 'fmt-wide', 'orient-landscape');
+    sheetEl.classList.add(`fmt-${c.fmt || 'a4'}`);
+    if (c.orient === 'landscape') sheetEl.classList.add('orient-landscape');
+    sheetEl.style.padding = `${c.mTop ?? 20}mm ${c.mRight ?? 22}mm ${c.mBottom ?? 20}mm ${c.mLeft ?? 22}mm`;
+    innerEl.style.lineHeight = currentLineHeight;
+    innerEl.spellcheck = spellcheckEnabled;
+  }
+
+  function createPageEl(html = '<p><br></p>') {
+    const sheet = document.createElement('div');
+    sheet.className = 'clyde-page';
+    const inner = document.createElement('div');
+    inner.className = 'clyde-page-inner';
+    inner.contentEditable = 'true';
+    inner.innerHTML = html || '<p><br></p>';
+    sheet.appendChild(inner);
+    stylePageEl(inner);
+    return sheet;
+  }
+
+  function getWriteHtml() {
+    return getPages().map(p => p.innerHTML).join('<div class="clyde-page-break"></div>');
+  }
+
+  function setWriteHtml(html) {
+    const parts = String(html || '<p><br></p>').split(/<div[^>]*class="clyde-page-break"[^>]*>.*?<\/div>/i);
+    writeEditor.innerHTML = '';
+    (parts.length ? parts : ['<p><br></p>']).forEach(part => {
+      writeEditor.appendChild(createPageEl(sanitizeHtml(part || '<p><br></p>')));
+    });
+    lastFocusedPage = getPages()[0] || null;
+    paginatePages();
+  }
+
+  function wrapBareTextNodes(page) {
+    for (const child of [...page.childNodes]) {
+      if (child.nodeType === Node.TEXT_NODE && child.textContent.length > 0) {
+        const p = document.createElement('p');
+        child.replaceWith(p);
+        p.appendChild(child);
+      }
+    }
+  }
+
+  function paginatePages() {
+    let pages = getPages();
+    if (!pages.length) {
+      writeEditor.appendChild(createPageEl('<p><br></p>'));
+      pages = getPages();
+    }
+
+    const sel = window.getSelection();
+    const caretNode = sel && sel.rangeCount ? sel.getRangeAt(0).startContainer : null;
+
+    for (let i = 0; i < pages.length; i++) {
+      const page = pages[i];
+      wrapBareTextNodes(page);
+      let guard = 0;
+      while (page.scrollHeight > page.clientHeight + 2 && guard++ < 60) {
+        let nextPage = pages[i + 1];
+        if (!nextPage) {
+          const sheet = createPageEl('');
+          nextPage = sheet.querySelector('.clyde-page-inner');
+          nextPage.innerHTML = '';
+          page.parentElement.after(sheet);
+          pages = getPages();
+        }
+        const lastEl = page.lastElementChild;
+        if (!lastEl) break;
+
+        if (page.children.length > 1) {
+          const caretMoved = caretNode && (lastEl === caretNode || lastEl.contains(caretNode));
+          nextPage.prepend(lastEl);
+          if (caretMoved) {
+            lastFocusedPage = nextPage;
+            placeCaretAtStart(lastEl);
+            nextPage.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        } else if ((lastEl.tagName === 'P' || lastEl.tagName === 'DIV') && lastEl.textContent.trim().includes(' ')) {
+          const words = lastEl.textContent.split(' ');
+          const splitP = document.createElement('p');
+          const tailWords = [];
+          while (words.length > 1 && page.scrollHeight > page.clientHeight + 2) {
+            tailWords.unshift(words.pop());
+            lastEl.textContent = words.join(' ');
+          }
+          splitP.textContent = tailWords.join(' ');
+          if (splitP.textContent) {
+            nextPage.prepend(splitP);
+            if (caretNode && page.contains(caretNode)) {
+              lastFocusedPage = nextPage;
+              placeCaretAtEnd(splitP);
+              nextPage.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+          } else break;
+        } else {
+          break;
+        }
+      }
+    }
+
+    // Remove trailing empty pages only if NOT currently focused
+    pages = getPages();
+    for (let i = pages.length - 1; i >= 1; i--) {
+      const p = pages[i];
+      if (document.activeElement === p) break;
+      if (!p.textContent.trim() && !p.querySelector('img,table,hr,pre,details')) {
+        if (lastFocusedPage === p) lastFocusedPage = pages[i - 1];
+        p.parentElement.remove();
+      } else {
+        break;
+      }
+    }
+    renderPageRail();
+  }
+
+  let manualRailLockUntil = 0;
+
+  function setActivePageRailIdx(idx, total) {
+    if (!pageRailItems) return;
+    pageRailItems.querySelectorAll('.page-rail-item').forEach((el, i) => el.classList.toggle('active', i === idx));
+    document.getElementById('pageCountPill').textContent = total <= 1 ? 'Page 1' : `Page ${idx + 1} / ${total}`;
+  }
+
+  function renderPageRail() {
+    const pages = getPages();
+    const railEl = document.getElementById('pageRail');
+    if (!pageRailItems || !railEl) return;
+    railEl.classList.toggle('hidden', pages.length <= 1);
+    const activePage = getCurrentVisiblePageIdx(pages);
+
+    if (pages.length <= 1) {
+      document.getElementById('pageCountPill').textContent = 'Page 1';
+      return;
+    }
+
+    if (pageRailItems.children.length === pages.length) {
+      setActivePageRailIdx(activePage, pages.length);
+      return;
+    }
+
+    pageRailItems.innerHTML = '';
+    pages.forEach((p, idx) => {
+      const btn = document.createElement('button');
+      btn.className = 'page-rail-item' + (idx === activePage ? ' active' : '');
+      btn.title = `Page ${idx + 1}`;
+      btn.innerHTML = `<span class="page-rail-label">${idx + 1}</span><span class="page-rail-tick"></span>`;
+      btn.addEventListener('click', () => {
+        manualRailLockUntil = Date.now() + 480;
+        lastFocusedPage = p;
+        setActivePageRailIdx(idx, pages.length);
+        p.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        placeCaretAtStart(p);
+      });
+      pageRailItems.appendChild(btn);
+    });
+    setActivePageRailIdx(activePage, pages.length);
+  }
+
+  function getCurrentVisiblePageIdx(pages = getPages()) {
+    if (!pages.length) return 0;
+    const focused = document.activeElement?.closest?.('.clyde-page-inner');
+    if (Date.now() < manualRailLockUntil && focused) {
+      const fIdx = pages.indexOf(focused);
+      if (fIdx >= 0) return fIdx;
+    }
+    if (writeViewport.scrollTop + writeViewport.clientHeight >= writeViewport.scrollHeight - 24) {
+      return pages.length - 1;
+    }
+    const vpRect = writeViewport.getBoundingClientRect();
+    let bestIdx = 0;
+    let bestOverlap = -1;
+    pages.forEach((p, idx) => {
+      const r = p.parentElement.getBoundingClientRect();
+      const overlap = Math.max(0, Math.min(r.bottom, vpRect.bottom) - Math.max(r.top, vpRect.top));
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }
+
+  writeViewport.addEventListener('scroll', () => {
+    if (Date.now() < manualRailLockUntil) return;
+    const pages = getPages();
+    setActivePageRailIdx(getCurrentVisiblePageIdx(pages), pages.length);
+  });
+
+  writeEditor.addEventListener('focusin', (e) => {
+    const p = e.target.closest('.clyde-page-inner');
+    if (p) {
+      lastFocusedPage = p;
+      const pages = getPages();
+      const idx = pages.indexOf(p);
+      if (idx >= 0) setActivePageRailIdx(idx, pages.length);
+    }
+  });
+
+  function jumpToOrCreateNextPage() {
+    const curPage = getActivePage();
+    const pages = getPages();
+    const idx = pages.indexOf(curPage);
+    if (idx < pages.length - 1) {
+      const next = pages[idx + 1];
+      lastFocusedPage = next;
+      next.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      placeCaretAtStart(next);
+      renderPageRail();
+      return;
+    }
+    const sheet = createPageEl('<p><br></p>');
+    curPage.parentElement.after(sheet);
+    const newInner = sheet.querySelector('.clyde-page-inner');
+    lastFocusedPage = newInner;
+    sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    placeCaretAtStart(newInner);
+    renderPageRail();
+    pushHistorySnapshot(true);
+    const item = items.find(i => i.id === activeId);
+    if (item) { item.content = getWriteHtml(); scheduleSave(); }
+    playSound('switch');
+  }
+
+  // Tab / Shift+Tab indentation + Ctrl+Enter next page + Backspace across pages
+  writeEditor.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.key === 'Enter') {
+      e.preventDefault();
+      jumpToOrCreateNextPage();
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const sel = window.getSelection();
+      const node = sel?.anchorNode;
+      const inList = node && (node.nodeType === 1 ? node : node.parentElement)?.closest('li');
+      if (inList) {
+        document.execCommand(e.shiftKey ? 'outdent' : 'indent', false, null);
+      } else if (e.shiftKey) {
+        document.execCommand('outdent', false, null);
+      } else {
+        document.execCommand('insertHTML', false, '&nbsp;&nbsp;&nbsp;&nbsp;');
+      }
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+    } else if (e.key === 'Backspace') {
+      const page = getActivePage();
+      const pages = getPages();
+      const idx = pages.indexOf(page);
+      if (idx > 0 && !page.textContent.trim() && !page.querySelector('img,table,hr,pre,details')) {
+        e.preventDefault();
+        const prev = pages[idx - 1];
+        page.parentElement.remove();
+        lastFocusedPage = prev;
+        placeCaretAtEnd(prev);
+        prev.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        renderPageRail();
+        writeEditor.dispatchEvent(new Event('input'));
+      }
+    }
+  });
 
   const SYMBOLS = ['₀','₁','₂','₃','₄','₅','₆','₇','₈','₉','⁰','¹','²','³','⁴','⁵','α','β','γ','δ','π','Σ','√','∫','∞','≈','≠','≤','≥','→','±','°'];
   const symbolGrid = document.getElementById('symbolGrid');
@@ -678,7 +1208,7 @@
     b.className = 'sym-btn tactile';
     b.textContent = sym;
     b.addEventListener('click', () => {
-      writeEditor.focus();
+      focusWriteEditor();
       document.execCommand('insertText', false, sym);
       symbolPopover.classList.remove('open');
       playSound('script');
@@ -706,12 +1236,12 @@
   }
 
   function pushHistorySnapshot(force = false) {
-    const html = writeEditor.innerHTML;
+    const html = getWriteHtml();
     if (undoStack.length && undoStack[undoStack.length - 1] === html) return;
     if (!force && undoStack.length) {
       clearTimeout(undoPauseTimer);
       undoPauseTimer = setTimeout(() => {
-        const cur = writeEditor.innerHTML;
+        const cur = getWriteHtml();
         if (undoStack[undoStack.length - 1] !== cur) {
           undoStack.push(cur);
           if (undoStack.length > 80) undoStack.shift();
@@ -728,7 +1258,7 @@
 
   function performUndo() {
     clearTimeout(undoPauseTimer);
-    const cur = writeEditor.innerHTML;
+    const cur = getWriteHtml();
     if (undoStack.length && undoStack[undoStack.length - 1] !== cur) {
       undoStack.push(cur);
     }
@@ -736,8 +1266,9 @@
     const popped = undoStack.pop();
     redoStack.push(popped);
     const prev = undoStack[undoStack.length - 1];
-    writeEditor.innerHTML = prev;
-    placeCaretAtEnd(writeEditor);
+    setWriteHtml(prev);
+    const pages = getPages();
+    if (pages.length) placeCaretAtEnd(pages[pages.length - 1]);
     syncWriteAfterHistory();
     playSound('tap');
   }
@@ -746,8 +1277,9 @@
     if (!redoStack.length) return;
     const next = redoStack.pop();
     undoStack.push(next);
-    writeEditor.innerHTML = next;
-    placeCaretAtEnd(writeEditor);
+    setWriteHtml(next);
+    const pages = getPages();
+    if (pages.length) placeCaretAtEnd(pages[pages.length - 1]);
     syncWriteAfterHistory();
     playSound('tap');
   }
@@ -766,7 +1298,7 @@
     updateWriteMetrics();
     const item = items.find(i => i.id === activeId);
     if (item) {
-      item.content = writeEditor.innerHTML;
+      item.content = getWriteHtml();
       item.updatedAt = Date.now();
       scheduleSave(() => { writeSavePill.textContent = 'Enregistré'; });
     }
@@ -774,11 +1306,16 @@
 
   function openWrite(item) {
     writeTitle.value = item.title;
-    writeEditor.innerHTML = sanitizeHtml(item.content || '<p></p>');
-    resetHistory(writeEditor.innerHTML);
+    setWriteHtml(item.content || '<p><br></p>');
+    resetHistory(getWriteHtml());
     applyPageConfig(item.pageConfig);
     updateWriteMetrics();
     switchView('write');
+  }
+
+  function syncSidebarTitle(id, title) {
+    const el = document.querySelector(`.mini-doc[data-doc-id="${id}"] .mini-doc-title`);
+    if (el) el.textContent = title;
   }
 
   writeTitle.addEventListener('input', () => {
@@ -786,6 +1323,7 @@
     if (!item) return;
     item.title = writeTitle.value.trim() || 'Document sans titre';
     item.updatedAt = Date.now();
+    syncSidebarTitle(item.id, item.title);
     postNative({ action: 'setTitle', title: `${item.title} — ClydeSuite` });
     writeSavePill.textContent = 'Enregistrement...';
     scheduleSave(() => { writeSavePill.textContent = 'Enregistré'; });
@@ -806,7 +1344,7 @@
     }
   });
 
-  // Click handler for interactive checklists & image floating bar
+  // Click handler for interactive checklists, tags, definition pills, TOC & image floating bar
   writeEditor.addEventListener('click', (e) => {
     if (e.target.classList.contains('clyde-check-box')) {
       const row = e.target.closest('.clyde-check-row');
@@ -816,6 +1354,32 @@
         playSound('script');
         writeEditor.dispatchEvent(new Event('input'));
       }
+      return;
+    }
+
+    if (e.target.classList.contains('clyde-tag')) {
+      const colors = ['iris', 'green', 'blue', 'amber', 'red'];
+      const cur = e.target.getAttribute('data-color') || 'iris';
+      const next = colors[(colors.indexOf(cur) + 1) % colors.length];
+      e.target.setAttribute('data-color', next);
+      playSound('script');
+      writeEditor.dispatchEvent(new Event('input'));
+      return;
+    }
+
+    if (e.target.classList.contains('clyde-def-pill')) {
+      const labels = ['Définition', 'Théorème', 'Exemple', 'Formule', 'Important'];
+      const cur = e.target.textContent.trim();
+      e.target.textContent = labels[(labels.indexOf(cur) + 1) % labels.length];
+      playSound('script');
+      writeEditor.dispatchEvent(new Event('input'));
+      return;
+    }
+
+    if (e.target.classList.contains('clyde-toc-item')) {
+      const idx = parseInt(e.target.getAttribute('data-hidx'), 10);
+      const headings = writeEditor.querySelectorAll('h1, h2, h3');
+      if (headings[idx]) headings[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
 
@@ -898,28 +1462,149 @@
 
   // --- Modern Blocks & Slash (/) Menu ---
   function insertChecklistRow() {
-    writeEditor.focus();
+    focusWriteEditor();
     document.execCommand('insertHTML', false, '<div class="clyde-check-row"><span class="clyde-check-box" contenteditable="false"></span><span class="clyde-check-text">Tâche à faire</span></div><p><br></p>');
     writeEditor.dispatchEvent(new Event('input'));
   }
 
   function insertCalloutBlock() {
-    writeEditor.focus();
+    focusWriteEditor();
     document.execCommand('insertHTML', false, '<div class="clyde-callout"><strong>Note :</strong> Point important à retenir.</div><p><br></p>');
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+  }
+
+  function insertToggleBlock() {
+    focusWriteEditor();
+    document.execCommand('insertHTML', false, '<details class="clyde-toggle" open><summary>Titre déployable</summary><div class="clyde-toggle-body">Contenu détaillé à afficher ou masquer...</div></details><p><br></p>');
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+  }
+
+  // --- Hover Definition Chip & Tooltip ---
+  const defHoverTooltip = document.getElementById('defHoverTooltip');
+  const defTooltipWord = document.getElementById('defTooltipWord');
+  const defTooltipBody = document.getElementById('defTooltipBody');
+  const defModal = document.getElementById('defModal');
+  const defWordInput = document.getElementById('defWordInput');
+  const defTextInput = document.getElementById('defTextInput');
+  let editingDefChip = null;
+
+  writeEditor.addEventListener('mouseover', (e) => {
+    const chip = e.target.closest('.clyde-def-chip');
+    if (!chip) return;
+    defTooltipWord.textContent = chip.textContent;
+    defTooltipBody.textContent = chip.getAttribute('data-def') || 'Double-cliquez pour modifier la définition';
+    const r = chip.getBoundingClientRect();
+    defHoverTooltip.style.left = Math.min(r.left, window.innerWidth - 320) + 'px';
+    defHoverTooltip.style.top = (r.top > 100 ? r.top - 64 : r.bottom + 8) + 'px';
+    defHoverTooltip.classList.add('open');
+  });
+
+  writeEditor.addEventListener('mouseout', (e) => {
+    if (e.target.closest('.clyde-def-chip')) defHoverTooltip.classList.remove('open');
+  });
+
+  writeEditor.addEventListener('dblclick', (e) => {
+    const chip = e.target.closest('.clyde-def-chip');
+    if (chip) {
+      e.preventDefault();
+      openDefModal(chip);
+    }
+  });
+
+  function openDefModal(chip = null) {
+    editingDefChip = chip;
+    if (chip) {
+      defWordInput.value = chip.textContent;
+      defTextInput.value = chip.getAttribute('data-def') || '';
+    } else {
+      const sel = window.getSelection();
+      defWordInput.value = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+      defTextInput.value = '';
+    }
+    defModal.classList.add('open');
+    (defWordInput.value ? defTextInput : defWordInput).focus();
+  }
+
+  document.getElementById('btnDefCancel').addEventListener('click', () => defModal.classList.remove('open'));
+  document.getElementById('btnDefSave').addEventListener('click', () => {
+    const word = defWordInput.value.trim() || 'Terme';
+    const def = defTextInput.value.trim() || 'Définition...';
+    defModal.classList.remove('open');
+    if (editingDefChip) {
+      editingDefChip.textContent = word;
+      editingDefChip.setAttribute('data-def', def);
+      editingDefChip = null;
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+    } else {
+      focusWriteEditor();
+      document.execCommand('insertHTML', false, `<span class="clyde-def-chip" data-def="${escapeHtml(def)}">${escapeHtml(word)}</span>&nbsp;`);
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+    }
+    playSound('script');
+  });
+
+  function insertDefinitionBlock() {
+    openDefModal(null);
+  }
+
+  function insertPageBreak() {
+    jumpToOrCreateNextPage();
+  }
+
+  function insertInlineTag() {
+    focusWriteEditor();
+    document.execCommand('insertHTML', false, '<span class="clyde-tag" data-color="iris" title="Cliquer pour changer la couleur">Étiquette</span>&nbsp;');
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+  }
+
+  function insertTwoColumns() {
+    focusWriteEditor();
+    document.execCommand('insertHTML', false, '<div class="clyde-cols-2"><div class="clyde-col-pane"><strong>Colonne 1</strong><p>Texte ici...</p></div><div class="clyde-col-pane"><strong>Colonne 2</strong><p>Texte ici...</p></div></div><p><br></p>');
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+  }
+
+  function insertFormulaBox() {
+    focusWriteEditor();
+    document.execCommand('insertHTML', false, '<div class="clyde-formula-box">E = mc<sup>2</sup></div><p><br></p>');
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+  }
+
+  function insertTableOfContents() {
+    const headings = [...writeEditor.querySelectorAll('h1, h2, h3')];
+    const itemsHtml = headings.length
+      ? headings.map((h, i) => `<div class="clyde-toc-item" data-hidx="${i}" style="padding-left:${h.tagName === 'H1' ? 0 : h.tagName === 'H2' ? 12 : 24}px">• ${escapeHtml(h.textContent)}</div>`).join('')
+      : '<div class="clyde-toc-item">Ajoutez des titres (H1, H2, H3) pour générer le sommaire</div>';
+    focusWriteEditor();
+    document.execCommand('insertHTML', false, `<div class="clyde-toc" contenteditable="false"><div class="clyde-toc-title">Sommaire</div>${itemsHtml}</div><p><br></p>`);
+    pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
   }
 
   const SLASH_COMMANDS = [
-    { label: 'Titre 1', hint: 'H1', run: () => document.execCommand('formatBlock', false, '<H1>') },
-    { label: 'Titre 2', hint: 'H2', run: () => document.execCommand('formatBlock', false, '<H2>') },
-    { label: 'Titre ASCII', hint: '███', run: () => openAsciiModal() },
-    { label: 'Checklist interactive', hint: '☑', run: insertChecklistRow },
-    { label: 'Encadré Terracotta', hint: 'Note', run: insertCalloutBlock },
-    { label: 'Tableau', hint: '2×2', run: () => document.getElementById('btnWriteTable').click() },
-    { label: 'Insérer une image', hint: '🖼', run: () => triggerImagePicker('write') },
-    { label: 'Bloc de code', hint: 'Code', run: () => document.execCommand('formatBlock', false, '<PRE>') },
-    { label: 'Date du jour', hint: 'Aujourd’hui', run: () => document.execCommand('insertText', false, new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) },
-    { label: 'Séparateur', hint: '—', run: () => document.execCommand('insertHorizontalRule', false, null) }
+    { label: 'Titre déployable', hint: '▸ Toggle', kw: 'toggle depliable cacher accordeon', run: insertToggleBlock },
+    { label: 'Étiquette Définition', hint: '🏷 Survol', kw: 'definition survol glossaire etiquette notion', run: insertDefinitionBlock },
+    { label: 'Étiquette colorée', hint: '◈ Tag', kw: 'etiquette tag badge label pill', run: insertInlineTag },
+    { label: 'Saut de page', hint: '📄 Page', kw: 'saut page break nouvelle', run: insertPageBreak },
+    { label: '2 Colonnes', hint: '▥ Layout', kw: 'colonnes layout grid split', run: insertTwoColumns },
+    { label: 'Sommaire auto', hint: 'TOC', kw: 'sommaire table matieres toc', run: insertTableOfContents },
+    { label: 'Encadré Formule', hint: '∑ Math', kw: 'formule equation math science', run: insertFormulaBox },
+    { label: 'Checklist interactive', hint: '☑ Tâche', kw: 'checklist todo tache', run: insertChecklistRow },
+    { label: 'Encadré Note', hint: '❝ Callout', kw: 'encadre note callout info', run: insertCalloutBlock },
+    { label: 'Titre 1', hint: 'H1', kw: 'titre1 h1 heading', run: () => document.execCommand('formatBlock', false, '<H1>') },
+    { label: 'Titre 2', hint: 'H2', kw: 'titre2 h2 heading', run: () => document.execCommand('formatBlock', false, '<H2>') },
+    { label: 'Titre ASCII', hint: '███', kw: 'ascii art banner', run: () => openAsciiModal() },
+    { label: 'Tableau', hint: '2×2', kw: 'tableau table', run: () => document.getElementById('btnWriteTable').click() },
+    { label: 'Insérer une image', hint: '🖼', kw: 'image photo', run: () => triggerImagePicker('write') },
+    { label: 'Bloc de code', hint: 'Code', kw: 'code pre', run: () => document.execCommand('formatBlock', false, '<PRE>') },
+    { label: 'Date du jour', hint: 'Aujourd’hui', kw: 'date jour', run: () => document.execCommand('insertText', false, new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) },
+    { label: 'Séparateur', hint: '—', kw: 'separateur ligne hr', run: () => document.execCommand('insertHorizontalRule', false, null) }
   ];
 
   function checkSlashTrigger() {
@@ -929,18 +1614,22 @@
     const node = range.startContainer;
     if (node.nodeType !== Node.TEXT_NODE) { slashMenu.classList.remove('open'); return; }
     const before = node.textContent.slice(0, range.startOffset);
-    if (before === '/' || /\s\/$/.test(before)) {
+    const match = before.match(/(?:^|\s)\/([a-zA-Z0-9éèêà]*)$/);
+    if (match) {
+      const q = match[1].toLowerCase();
+      const filtered = SLASH_COMMANDS.filter(c => !q || c.label.toLowerCase().includes(q) || c.kw.includes(q));
+      if (!filtered.length) { slashMenu.classList.remove('open'); return; }
       const rect = range.getBoundingClientRect();
       slashMenu.innerHTML = '';
-      SLASH_COMMANDS.forEach(cmd => {
+      filtered.forEach(cmd => {
         const btn = document.createElement('button');
         btn.className = 'slash-item tactile';
         btn.innerHTML = `<span>${escapeHtml(cmd.label)}</span><span class="slash-hint">${escapeHtml(cmd.hint)}</span>`;
         btn.addEventListener('click', () => {
           slashMenu.classList.remove('open');
-          // Remove trailing '/'
+          const delLen = match[1].length + 1;
           const r = document.createRange();
-          r.setStart(node, Math.max(0, range.startOffset - 1));
+          r.setStart(node, Math.max(0, range.startOffset - delLen));
           r.setEnd(node, range.startOffset);
           r.deleteContents();
           cmd.run();
@@ -958,13 +1647,14 @@
   writeEditor.addEventListener('input', (e) => {
     handleSmartScripts(writeEditor);
     checkSlashTrigger();
+    paginatePages();
     updateWriteMetrics();
     const isWordBoundary = e.inputType === 'insertParagraph' || e.inputType === 'insertFromPaste' ||
       (e.data && /[\s.,;!?\n]/.test(e.data));
     pushHistorySnapshot(!!isWordBoundary);
     const item = items.find(i => i.id === activeId);
     if (!item) return;
-    item.content = writeEditor.innerHTML;
+    item.content = getWriteHtml();
     item.updatedAt = Date.now();
     writeSavePill.textContent = 'Modifications...';
     scheduleSave(() => { writeSavePill.textContent = 'Enregistré'; });
@@ -1017,7 +1707,7 @@
   }
 
   function updateWriteMetrics() {
-    const txt = (writeEditor.innerText || '').trim();
+    const txt = getPages().map(p => p.innerText || '').join(' ').trim();
     const words = txt ? txt.split(/\s+/).length : 0;
     const chars = txt.replace(/\s+/g, '').length;
     document.getElementById('wordCount').textContent = words;
@@ -1030,21 +1720,25 @@
       const cmd = b.dataset.cmd;
       if (cmd === 'undo') { performUndo(); return; }
       if (cmd === 'redo') { performRedo(); return; }
-      writeEditor.focus();
+      focusWriteEditor();
       document.execCommand(cmd, false, null);
       pushHistorySnapshot(true);
     });
   });
   document.getElementById('blockSelect').addEventListener('change', (e) => {
-    writeEditor.focus();
+    focusWriteEditor();
     document.execCommand('formatBlock', false, `<${e.target.value}>`);
   });
   document.getElementById('btnWriteChecklist').addEventListener('click', insertChecklistRow);
+  document.getElementById('btnWriteToggle').addEventListener('click', insertToggleBlock);
+  document.getElementById('btnWriteDef').addEventListener('click', insertDefinitionBlock);
+  document.getElementById('btnWriteTag').addEventListener('click', insertInlineTag);
+  document.getElementById('btnWriteCols').addEventListener('click', insertTwoColumns);
   document.getElementById('btnWriteCallout').addEventListener('click', insertCalloutBlock);
   document.getElementById('btnWriteImage').addEventListener('click', () => triggerImagePicker('write'));
-  document.getElementById('btnWriteHr').addEventListener('click', () => { writeEditor.focus(); document.execCommand('insertHorizontalRule', false, null); });
+  document.getElementById('btnWriteHr').addEventListener('click', () => { focusWriteEditor(); document.execCommand('insertHorizontalRule', false, null); });
   document.getElementById('btnWriteTable').addEventListener('click', () => {
-    writeEditor.focus();
+    focusWriteEditor();
     document.execCommand('insertHTML', false, '<table><thead><tr><th>Colonne 1</th><th>Colonne 2</th></tr></thead><tbody><tr><td>Texte</td><td>Texte</td></tr></tbody></table><p><br></p>');
   });
 
@@ -1095,13 +1789,17 @@
     if (!e.target.closest('#exportPopover') && !e.target.closest('#btnWriteExport')) exportPopover.classList.remove('open');
   });
 
+  document.getElementById('expDocx').addEventListener('click', () => {
+    exportPopover.classList.remove('open');
+    postNative({ action: 'exportDocx', name: writeTitle.value, html: getWriteHtml() });
+  });
   document.getElementById('expClyde').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    postNative({ action: 'saveFile', name: writeTitle.value, content: writeEditor.innerHTML, ext: '.clyde' });
+    postNative({ action: 'saveFile', name: writeTitle.value, content: getWriteHtml(), ext: '.clyde' });
   });
   document.getElementById('expHtml').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    const standalone = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(writeTitle.value)}</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;line-height:1.7;color:#1c1c1a;padding:0 20px}sub,sup{font-size:.74em}</style></head><body>${writeEditor.innerHTML}</body></html>`;
+    const standalone = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(writeTitle.value)}</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;line-height:1.7;color:#1c1c1a;padding:0 20px}sub,sup{font-size:.74em}</style></head><body>${getWriteHtml()}</body></html>`;
     postNative({ action: 'saveFile', name: writeTitle.value, content: standalone, ext: '.html' });
   });
   document.getElementById('expMd').addEventListener('click', () => {
@@ -1110,7 +1808,7 @@
   });
   document.getElementById('expTxt').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    postNative({ action: 'saveFile', name: writeTitle.value, content: writeEditor.innerText || '', ext: '.txt' });
+    postNative({ action: 'saveFile', name: writeTitle.value, content: getPages().map(p => p.innerText || '').join('\n\n'), ext: '.txt' });
   });
 
   document.getElementById('btnWritePdf').addEventListener('click', () => {
@@ -1137,16 +1835,43 @@
 
   // --- Essential Typography, Colors & Link Controls ---
   document.getElementById('fontFamilySelect').addEventListener('change', (e) => {
-    writeEditor.focus();
+    focusWriteEditor();
     document.execCommand('fontName', false, e.target.value);
+    pushHistorySnapshot(true);
   });
   document.getElementById('fontSizeSelect').addEventListener('change', (e) => {
-    writeEditor.focus();
-    document.execCommand('fontSize', false, e.target.value);
+    const pt = e.target.value;
+    focusWriteEditor();
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    if (sel.isCollapsed) {
+      const span = document.createElement('span');
+      span.style.fontSize = pt;
+      span.textContent = '\u200B';
+      const range = sel.getRangeAt(0);
+      range.insertNode(span);
+      const nr = document.createRange();
+      nr.setStart(span.firstChild, 1);
+      nr.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(nr);
+    } else {
+      document.execCommand('fontSize', false, '7');
+      writeEditor.querySelectorAll('font[size="7"]').forEach(f => {
+        const s = document.createElement('span');
+        s.style.fontSize = pt;
+        s.innerHTML = f.innerHTML;
+        f.replaceWith(s);
+      });
+    }
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
   });
   document.getElementById('lineHeightSelect').addEventListener('change', (e) => {
-    writeEditor.style.lineHeight = e.target.value;
-    showToast(`Interligne ${e.target.value}×`);
+    currentLineHeight = e.target.value;
+    getPages().forEach(p => { p.style.lineHeight = currentLineHeight; });
+    paginatePages();
+    showToast(`Interligne ${currentLineHeight}×`);
   });
   document.getElementById('btnWriteLink').addEventListener('click', () => {
     const sel = window.getSelection();
@@ -1172,7 +1897,7 @@
       btn.className = 'swatch-btn';
       btn.style.background = c === 'transparent' ? 'linear-gradient(135deg,#242421 45%,#f87171 50%,#242421 55%)' : c;
       btn.addEventListener('click', () => {
-        writeEditor.focus();
+        focusWriteEditor();
         document.execCommand(colorMode, false, c);
         colorPopover.classList.remove('open');
         writeEditor.dispatchEvent(new Event('input'));
@@ -1183,7 +1908,7 @@
   }
 
   customColorInput?.addEventListener('input', (e) => {
-    writeEditor.focus();
+    focusWriteEditor();
     document.execCommand(colorMode, false, e.target.value);
     writeEditor.dispatchEvent(new Event('input'));
   });
@@ -1200,10 +1925,8 @@
   const pageSetupModal = document.getElementById('pageSetupModal');
   function applyPageConfig(cfg) {
     const c = cfg || { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22 };
-    writeEditor.classList.remove('fmt-a4','fmt-letter','fmt-wide','orient-landscape');
-    writeEditor.classList.add(`fmt-${c.fmt || 'a4'}`);
-    if (c.orient === 'landscape') writeEditor.classList.add('orient-landscape');
-    writeEditor.style.padding = `${c.mTop ?? 20}mm ${c.mRight ?? 22}mm ${c.mBottom ?? 20}mm ${c.mLeft ?? 22}mm`;
+    getPages().forEach(p => stylePageEl(p, c));
+    paginatePages();
   }
   document.querySelectorAll('[data-mpreset]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1295,7 +2018,7 @@
     const art = renderAsciiArt(asciiTextInput.value);
     const col = asciiColorInput.value || '#7c6bff';
     asciiModal.classList.remove('open');
-    writeEditor.focus();
+    focusWriteEditor();
     document.execCommand('insertHTML', false, `<pre class="clyde-ascii" style="color:${col};border-color:${col}55">${escapeHtml(art)}</pre><p><br></p>`);
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
@@ -1325,253 +2048,31 @@
     writeEditor.dispatchEvent(new Event('input'));
   });
 
-  // --- CLYDESHEET ---
-  const sheetTable = document.getElementById('sheetTable');
+  // --- CLYDESHEET PRO (Powered by sheet.js) ---
   const sheetTitle = document.getElementById('sheetTitle');
-  const formulaInput = document.getElementById('formulaInput');
-  const cellRefBadge = document.getElementById('cellRefBadge');
-  let selectedCell = 'A1';
+  window.ClydeSheet.init({
+    save: () => scheduleSave(),
+    postNative,
+    playSound,
+    showToast,
+    escapeHtml,
+    triggerImagePicker
+  });
 
   function openSheet(item) {
-    sheetTitle.value = item.title;
-    renderSheetGrid(item);
+    window.ClydeSheet.open(item);
     switchView('sheet');
   }
 
   sheetTitle.addEventListener('input', () => {
     const item = items.find(i => i.id === activeId);
-    if (item) { item.title = sheetTitle.value.trim() || 'Feuille'; item.updatedAt = Date.now(); scheduleSave(); }
-  });
-
-  function getRangeValues(startRef, endRef, cells, visited) {
-    const c1 = startRef.charCodeAt(0) - 65, r1 = parseInt(startRef.slice(1), 10);
-    const c2 = endRef.charCodeAt(0) - 65, r2 = parseInt(endRef.slice(1), 10);
-    const vals = [];
-    for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) {
-      for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) {
-        const ref = String.fromCharCode(65 + c) + r;
-        const v = parseFloat(resolveCell(ref, cells, visited));
-        if (!isNaN(v)) vals.push(v);
-      }
-    }
-    return vals;
-  }
-
-  function evalMathExpr(expr, cells, visited) {
-    let pos = 0;
-    const s = expr.replace(/\s+/g, '');
-    function parseExpr() {
-      let left = parseTerm();
-      while (pos < s.length && (s[pos] === '+' || s[pos] === '-')) {
-        const op = s[pos++];
-        const right = parseTerm();
-        left = op === '+' ? left + right : left - right;
-      }
-      return left;
-    }
-    function parseTerm() {
-      let left = parseFactor();
-      while (pos < s.length && (s[pos] === '*' || s[pos] === '/')) {
-        const op = s[pos++];
-        const right = parseFactor();
-        left = op === '*' ? left * right : (right === 0 ? NaN : left / right);
-      }
-      return left;
-    }
-    function parseFactor() {
-      if (s[pos] === '-') { pos++; return -parseFactor(); }
-      if (s[pos] === '(') { pos++; const v = parseExpr(); if (s[pos] === ')') pos++; return v; }
-      const fnMatch = s.slice(pos).match(/^(SUM|AVG|MOYENNE|MIN|MAX|COUNT)\(([A-Z]+\d+):([A-Z]+\d+)\)/i);
-      if (fnMatch) {
-        pos += fnMatch[0].length;
-        const vals = getRangeValues(fnMatch[2].toUpperCase(), fnMatch[3].toUpperCase(), cells, visited);
-        const fn = fnMatch[1].toUpperCase();
-        if (!vals.length) return 0;
-        if (fn === 'SUM') return vals.reduce((a, b) => a + b, 0);
-        if (fn === 'AVG' || fn === 'MOYENNE') return vals.reduce((a, b) => a + b, 0) / vals.length;
-        if (fn === 'MIN') return Math.min(...vals);
-        if (fn === 'MAX') return Math.max(...vals);
-        if (fn === 'COUNT') return vals.length;
-      }
-      const cellMatch = s.slice(pos).match(/^[A-L]\d+/i);
-      if (cellMatch) {
-        pos += cellMatch[0].length;
-        const val = parseFloat(resolveCell(cellMatch[0].toUpperCase(), cells, visited));
-        return isNaN(val) ? 0 : val;
-      }
-      const numMatch = s.slice(pos).match(/^\d+(\.\d+)?/);
-      if (numMatch) { pos += numMatch[0].length; return parseFloat(numMatch[0]); }
-      return NaN;
-    }
-    const res = parseExpr();
-    if (isNaN(res)) return '#ERR';
-    return Number.isInteger(res) ? res : Number(res.toFixed(2));
-  }
-
-  function resolveCell(ref, cells, visited = new Set()) {
-    const raw = cells[ref];
-    if (!raw) return '';
-    if (!raw.startsWith('=')) return raw;
-    if (visited.has(ref)) return '#CYCLE';
-    const nextVisited = new Set(visited);
-    nextVisited.add(ref);
-    return evalMathExpr(raw.slice(1), cells, nextVisited);
-  }
-
-  function renderSheetGrid(item) {
-    const cols = 12, rows = item.rows || 24;
-    const styles = item.styles || {};
-    const imgs = item.images || {};
-    let html = '<thead><tr><th class="sheet-row-hdr"></th>';
-    for (let c = 0; c < cols; c++) html += `<th>${String.fromCharCode(65 + c)}</th>`;
-    html += '</tr></thead><tbody>';
-    for (let r = 1; r <= rows; r++) {
-      html += `<tr><td class="sheet-row-hdr">${r}</td>`;
-      for (let c = 0; c < cols; c++) {
-        const ref = String.fromCharCode(65 + c) + r;
-        const boldCls = styles[ref]?.includes('bold') ? ' cell-bold' : '';
-        const selCls = ref === selectedCell ? ' selected' : '';
-        if (imgs[ref]) {
-          html += `<td data-ref="${ref}" class="${selCls}"><img class="sheet-cell-img" src="${imgs[ref]}" alt="" /></td>`;
-        } else {
-          let disp = resolveCell(ref, item.cells);
-          if (disp !== '' && !isNaN(Number(disp))) {
-            if (styles[ref]?.includes('euro')) disp = `${disp} €`;
-            else if (styles[ref]?.includes('pct')) disp = `${disp} %`;
-          }
-          html += `<td data-ref="${ref}" contenteditable="true" class="${selCls}${boldCls}">${escapeHtml(disp)}</td>`;
-        }
-      }
-      html += '</tr>';
-    }
-    html += '</tbody>';
-    sheetTable.innerHTML = html;
-  }
-
-  // Event delegation on sheetTable (3 listeners total instead of 864!)
-  sheetTable.addEventListener('focusin', (e) => {
-    const td = e.target.closest('td[data-ref]');
-    if (!td) return;
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    selectedCell = td.dataset.ref;
-    cellRefBadge.textContent = selectedCell;
-    formulaInput.value = item.cells[selectedCell] || '';
-    sheetTable.querySelector('td.selected')?.classList.remove('selected');
-    td.classList.add('selected');
-    if (item.cells[selectedCell]?.startsWith('=')) td.textContent = item.cells[selectedCell];
-  });
-
-  sheetTable.addEventListener('click', (e) => {
-    const td = e.target.closest('td[data-ref]');
-    if (!td) return;
-    selectedCell = td.dataset.ref;
-    cellRefBadge.textContent = selectedCell;
-    sheetTable.querySelector('td.selected')?.classList.remove('selected');
-    td.classList.add('selected');
-  });
-
-  sheetTable.addEventListener('focusout', (e) => {
-    const td = e.target.closest('td[data-ref]');
-    if (!td) return;
-    const item = items.find(i => i.id === activeId);
-    if (!item || item.images?.[td.dataset.ref]) return;
-    const val = td.textContent.trim();
-    const prev = item.cells[td.dataset.ref] || '';
-    if (val === prev) return;
-    if (val === '') delete item.cells[td.dataset.ref];
-    else item.cells[td.dataset.ref] = val;
-    item.updatedAt = Date.now();
-    scheduleSave();
-    renderSheetGrid(item);
-  });
-
-  function toggleSheetBold(ref) {
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    if (!item.styles) item.styles = {};
-    const cur = item.styles[ref] || '';
-    item.styles[ref] = cur.includes('bold') ? cur.replace('bold', '').trim() : (cur + ' bold').trim();
-    scheduleSave();
-    renderSheetGrid(item);
-  }
-
-  function toggleSheetFmt(fmt) {
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    if (!item.styles) item.styles = {};
-    const cur = item.styles[selectedCell] || '';
-    item.styles[selectedCell] = cur.includes(fmt) ? cur.replace(fmt, '').trim() : (cur.replace(/euro|pct/g, '') + ' ' + fmt).trim();
-    scheduleSave();
-    renderSheetGrid(item);
-  }
-
-  function autoSumColumn(ref) {
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    const col = ref[0], row = parseInt(ref.slice(1), 10);
-    if (row <= 1) return;
-    item.cells[ref] = `=SUM(${col}1:${col}${row - 1})`;
-    scheduleSave();
-    renderSheetGrid(item);
-    playSound('script');
-  }
-
-  document.getElementById('btnSheetBold').addEventListener('click', () => toggleSheetBold(selectedCell));
-  document.getElementById('btnSheetEuro').addEventListener('click', () => toggleSheetFmt('euro'));
-  document.getElementById('btnSheetPercent').addEventListener('click', () => toggleSheetFmt('pct'));
-  document.getElementById('btnSheetAutoSum').addEventListener('click', () => autoSumColumn(selectedCell));
-  document.getElementById('btnSheetImg').addEventListener('click', () => triggerImagePicker('sheet'));
-  document.getElementById('btnSheetSort').addEventListener('click', () => {
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    const col = selectedCell[0], rows = item.rows || 24;
-    const vals = [];
-    for (let r = 2; r <= rows; r++) if (item.cells[col + r]) vals.push(item.cells[col + r]);
-    vals.sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
-    for (let r = 2; r <= rows; r++) delete item.cells[col + r];
-    vals.forEach((v, i) => { item.cells[col + (i + 2)] = v; });
-    scheduleSave();
-    renderSheetGrid(item);
-    showToast(`Colonne ${col} triée`);
-  });
-
-  formulaInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      const item = items.find(i => i.id === activeId);
-      if (!item) return;
-      if (formulaInput.value.trim() === '') delete item.cells[selectedCell];
-      else item.cells[selectedCell] = formulaInput.value;
+    if (item) {
+      item.title = sheetTitle.value.trim() || 'Feuille';
       item.updatedAt = Date.now();
+      syncSidebarTitle(item.id, item.title);
+      postNative({ action: 'setTitle', title: `${item.title} — ClydeSuite` });
       scheduleSave();
-      renderSheetGrid(item);
-      playSound('script');
     }
-  });
-
-  document.getElementById('btnSheetAddRow').addEventListener('click', () => {
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    item.rows = (item.rows || 24) + 5;
-    scheduleSave();
-    renderSheetGrid(item);
-  });
-
-  document.getElementById('btnSheetPdf').addEventListener('click', () => postNative({ action: 'exportPdf', name: sheetTitle.value }));
-  document.getElementById('btnSheetCsv').addEventListener('click', () => {
-    const item = items.find(i => i.id === activeId);
-    if (!item) return;
-    const rows = item.rows || 24;
-    let csv = '';
-    for (let r = 1; r <= rows; r++) {
-      const row = [];
-      for (let c = 0; c < 12; c++) {
-        const ref = String.fromCharCode(65 + c) + r;
-        row.push(`"${String(resolveCell(ref, item.cells)).replace(/"/g, '""')}"`);
-      }
-      csv += row.join(',') + '\n';
-    }
-    postNative({ action: 'saveFile', name: sheetTitle.value, content: csv, ext: '.csv' });
   });
 
   // --- CLYDESLIDE ---
@@ -1609,7 +2110,13 @@
 
   slideTitle.addEventListener('input', () => {
     const item = items.find(i => i.id === activeId);
-    if (item) { item.title = slideTitle.value.trim() || 'Présentation'; item.updatedAt = Date.now(); scheduleSave(); }
+    if (item) {
+      item.title = slideTitle.value.trim() || 'Présentation';
+      item.updatedAt = Date.now();
+      syncSidebarTitle(item.id, item.title);
+      postNative({ action: 'setTitle', title: `${item.title} — ClydeSuite` });
+      scheduleSave();
+    }
   });
 
   function renderSlides(item) {
@@ -1668,6 +2175,11 @@
     scheduleSave();
     renderSlides(item);
   });
+  document.getElementById('btnSlidePptx').addEventListener('click', () => {
+    const item = items.find(i => i.id === activeId);
+    if (!item) return;
+    postNative({ action: 'exportPptx', name: slideTitle.value, slides: item.slides || [] });
+  });
   document.getElementById('btnPresent').addEventListener('click', () => { if (slideCanvas.requestFullscreen) slideCanvas.requestFullscreen(); });
 
   // --- Spotlight Command Palette (Ctrl+K) ---
@@ -1724,13 +2236,15 @@
   document.getElementById('btnLockConfirm').addEventListener('click', () => {
     const pwd = lockPass.value;
     lockModal.classList.remove('open');
-    if (lockMode === 'encrypt') postNative({ action: 'saveEncrypted', name: writeTitle.value, content: writeEditor.innerHTML, password: pwd });
+    if (lockMode === 'encrypt') postNative({ action: 'saveEncrypted', name: writeTitle.value, content: getWriteHtml(), password: pwd });
     else if (lockMode === 'decrypt') postNative({ action: 'decryptFile', path: pendingDecryptPath, password: pwd });
   });
 
   // --- Global Keyboard Shortcuts ---
   document.addEventListener('keydown', (e) => {
     const inWrite = document.getElementById('view-write').classList.contains('active');
+    const inSheet = document.getElementById('view-sheet').classList.contains('active');
+    const inWritePage = !!document.activeElement?.closest?.('#writeEditor');
     const key = e.key.toLowerCase();
 
     if (e.ctrlKey && key === 'k') { e.preventDefault(); openSpotlight(); }
@@ -1741,26 +2255,57 @@
       pageSetupModal.classList.remove('open');
       asciiModal.classList.remove('open');
       settingsModal.classList.remove('open');
+      defModal.classList.remove('open');
+      document.getElementById('chartModal')?.classList.remove('open');
+      document.getElementById('condModal')?.classList.remove('open');
+      collabModal?.classList.remove('open');
       ctxMenu.classList.remove('open');
       slashMenu.classList.remove('open');
       hideImgFloatBar();
-    } else if (e.ctrlKey && key === 'z' && inWrite && document.activeElement === writeEditor) {
+    } else if (e.ctrlKey && key === 'z' && inSheet) {
+      e.preventDefault(); window.ClydeSheet.undo();
+    } else if (e.ctrlKey && key === 'y' && inSheet) {
+      e.preventDefault(); window.ClydeSheet.redo();
+    } else if (e.ctrlKey && key === 'z' && inWrite && inWritePage) {
       e.preventDefault();
       if (e.shiftKey) performRedo();
       else performUndo();
-    } else if (e.ctrlKey && key === 'y' && inWrite && document.activeElement === writeEditor) {
+    } else if (e.ctrlKey && key === 'y' && inWrite && inWritePage) {
       e.preventDefault();
       performRedo();
-    } else if (e.ctrlKey && key === 'b' && inWrite && document.activeElement === writeEditor) {
+    } else if (e.ctrlKey && key === 'b' && inWrite && inWritePage) {
       e.preventDefault(); document.execCommand('bold'); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'i' && inWrite && document.activeElement === writeEditor) {
+    } else if (e.ctrlKey && key === 'i' && inWrite && inWritePage) {
       e.preventDefault(); document.execCommand('italic'); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'u' && inWrite && document.activeElement === writeEditor) {
+    } else if (e.ctrlKey && key === 'u' && inWrite && inWritePage) {
       e.preventDefault(); document.execCommand('underline'); pushHistorySnapshot(true);
     } else if (e.ctrlKey && key === 's' && inWrite) {
-      e.preventDefault(); postNative({ action: 'saveFile', name: writeTitle.value, content: writeEditor.innerHTML, ext: '.clyde' });
+      e.preventDefault(); postNative({ action: 'saveFile', name: writeTitle.value, content: getWriteHtml(), ext: '.clyde' });
     } else if (e.ctrlKey && key === 'p' && inWrite) {
       e.preventDefault(); document.getElementById('btnWritePdf').click();
+    } else if (e.ctrlKey && e.key === 'PageDown' && inWrite) {
+      e.preventDefault();
+      const pages = getPages();
+      const idx = Math.min(pages.length - 1, pages.indexOf(getActivePage()) + 1);
+      pages[idx]?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (pages[idx]) placeCaretAtStart(pages[idx]);
+    } else if (e.ctrlKey && e.key === 'PageUp' && inWrite) {
+      e.preventDefault();
+      const pages = getPages();
+      const idx = Math.max(0, pages.indexOf(getActivePage()) - 1);
+      pages[idx]?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (pages[idx]) placeCaretAtStart(pages[idx]);
+    } else if (e.ctrlKey && e.key === 'Home' && inWrite) {
+      e.preventDefault();
+      const first = getPages()[0];
+      first?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (first) placeCaretAtStart(first);
+    } else if (e.ctrlKey && e.key === 'End' && inWrite) {
+      e.preventDefault();
+      const pages = getPages();
+      const last = pages[pages.length - 1];
+      last?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      if (last) placeCaretAtEnd(last);
     } else if (e.ctrlKey && key === 'o') { e.preventDefault(); postNative({ action: 'openFile' }); }
     else if (e.ctrlKey && e.key === ',') { e.preventDefault(); document.execCommand('subscript', false, null); pushHistorySnapshot(true); }
     else if (e.ctrlKey && e.key === '.') { e.preventDefault(); document.execCommand('superscript', false, null); pushHistorySnapshot(true); }

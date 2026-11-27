@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,6 +13,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using System.Xml.Linq;
 using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 
@@ -20,6 +25,7 @@ public partial class MainWindow : Window
     private const int MaxImportBytes = 20 * 1024 * 1024;
     private static readonly byte[] LockMagic = Encoding.ASCII.GetBytes("CLYDELOCK1");
     private DispatcherTimer? _ramTimer;
+    private readonly CollabService _collab;
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -30,11 +36,12 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _collab = new CollabService(PostToWeb);
         MaxHeight = SystemParameters.MaximizedPrimaryScreenHeight;
         SourceInitialized += MainWindow_SourceInitialized;
         Loaded += MainWindow_Loaded;
         StateChanged += MainWindow_StateChanged;
-        Closed += (_, _) => _ramTimer?.Stop();
+        Closed += (_, _) => { _ramTimer?.Stop(); _collab.Dispose(); };
     }
 
     private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
@@ -130,6 +137,13 @@ public partial class MainWindow : Window
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             core.WebMessageReceived += CoreWebView2_WebMessageReceived;
 
+            core.NavigationCompleted += (_, _) =>
+            {
+                if (!string.IsNullOrEmpty(App.StartupCollabLink))
+                {
+                    PostToWeb(new { action = "startupCollabLink", link = App.StartupCollabLink });
+                }
+            };
             core.Navigate($"{AppOrigin}index.html");
 
             _ramTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
@@ -212,6 +226,64 @@ public partial class MainWindow : Window
                     var mRight = root.TryGetProperty("mRight", out var mrProp) ? mrProp.GetDouble() : 0.78;
                     await HandleExportPdfAsync(pdfName, orientation, mTop, mBottom, mLeft, mRight);
                     break;
+
+                case "exportXlsx":
+                    var xlsxName = root.TryGetProperty("name", out var xnProp) ? xnProp.GetString() ?? "Classeur" : "Classeur";
+                    var sheetsJson = root.TryGetProperty("sheets", out var shProp) ? shProp.GetRawText() : "[]";
+                    HandleExportXlsx(xlsxName, sheetsJson);
+                    break;
+
+                case "exportDocx":
+                    var docxName = root.TryGetProperty("name", out var dxnProp) ? dxnProp.GetString() ?? "Document" : "Document";
+                    var docxHtml = root.TryGetProperty("html", out var dxhProp) ? dxhProp.GetString() ?? "" : "";
+                    HandleExportDocx(docxName, docxHtml);
+                    break;
+
+                case "exportPptx":
+                    var pptxName = root.TryGetProperty("name", out var pxnProp) ? pxnProp.GetString() ?? "Presentation" : "Presentation";
+                    var slidesJson = root.TryGetProperty("slides", out var sldProp) ? sldProp.GetRawText() : "[]";
+                    HandleExportPptx(pptxName, slidesJson);
+                    break;
+
+                case "collabHost":
+                    var hDocId = root.TryGetProperty("docId", out var hdi) ? hdi.GetString() ?? "" : "";
+                    var hDocJson = root.TryGetProperty("doc", out var hdj) ? hdj.GetRawText() : "{}";
+                    var hUser = root.TryGetProperty("userName", out var hu) ? hu.GetString() ?? "Hôte" : "Hôte";
+                    var hRole = root.TryGetProperty("defaultRole", out var hr) ? hr.GetString() ?? "editor" : "editor";
+                    _collab.StartHost(hDocId, hDocJson, hUser, hRole);
+                    break;
+
+                case "collabSetDefaultRole":
+                    var defRole = root.TryGetProperty("role", out var dr) ? dr.GetString() ?? "editor" : "editor";
+                    _collab.SetDefaultRole(defRole);
+                    break;
+
+                case "collabSetRole":
+                    var pId = root.TryGetProperty("peerId", out var pidp) ? pidp.GetString() ?? "" : "";
+                    var pRole = root.TryGetProperty("role", out var prp) ? prp.GetString() ?? "viewer" : "viewer";
+                    await _collab.SetPeerRoleAsync(pId, pRole);
+                    break;
+
+                case "collabKick":
+                    var kId = root.TryGetProperty("peerId", out var kidp) ? kidp.GetString() ?? "" : "";
+                    await _collab.KickPeerAsync(kId);
+                    break;
+
+                case "collabJoin":
+                    var jCode = root.TryGetProperty("code", out var jc) ? jc.GetString() ?? "" : "";
+                    var jUser = root.TryGetProperty("userName", out var ju) ? ju.GetString() ?? "Invité" : "Invité";
+                    await _collab.JoinAsync(jCode, jUser);
+                    break;
+
+                case "collabSync":
+                    var sDocId = root.TryGetProperty("docId", out var sdi) ? sdi.GetString() ?? "" : "";
+                    var sDocJson = root.TryGetProperty("doc", out var sdj) ? sdj.GetRawText() : "{}";
+                    await _collab.BroadcastDocUpdateAsync(sDocId, sDocJson);
+                    break;
+
+                case "collabLeave":
+                    _collab.Stop();
+                    break;
             }
         }
         catch (Exception ex)
@@ -225,7 +297,7 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog
         {
             Title = "Ouvrir un document",
-            Filter = "Fichiers ClydeSuite (*.clyde;*.clydelock;*.html;*.md;*.txt;*.csv)|*.clyde;*.clydelock;*.html;*.md;*.txt;*.csv|Tous les fichiers (*.*)|*.*"
+            Filter = "Documents universels & ClydeSuite (*.docx;*.xlsx;*.csv;*.html;*.md;*.txt;*.clyde;*.clydelock)|*.docx;*.xlsx;*.csv;*.html;*.md;*.txt;*.clyde;*.clydelock|Tous les fichiers (*.*)|*.*"
         };
 
         if (dlg.ShowDialog() != true) return Task.CompletedTask;
@@ -243,6 +315,19 @@ public partial class MainWindow : Window
         if (ext == ".clydelock")
         {
             PostToWeb(new { action = "promptDecrypt", path = dlg.FileName, name = docName });
+            return Task.CompletedTask;
+        }
+
+        if (ext == ".xlsx")
+        {
+            HandleImportXlsx(dlg.FileName, docName);
+            return Task.CompletedTask;
+        }
+
+        if (ext == ".docx")
+        {
+            var html = DocxService.ImportDocx(dlg.FileName);
+            PostToWeb(new { action = "fileOpened", name = docName, ext = ".html", content = html });
             return Task.CompletedTask;
         }
 
@@ -391,6 +476,199 @@ public partial class MainWindow : Window
         PostToWeb(new { action = "pdfExported", success = ok });
     }
 
+    private void HandleExportDocx(string suggestedName, string html)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Exporter en document Word (.docx)",
+            FileName = SanitizeFileName(suggestedName),
+            DefaultExt = ".docx",
+            Filter = "Document Word (*.docx)|*.docx"
+        };
+        if (dlg.ShowDialog() != true) return;
+        File.WriteAllBytes(dlg.FileName, DocxService.ExportDocx(html));
+        PostToWeb(new { action = "fileSaved", path = dlg.FileName });
+    }
+
+    private void HandleExportPptx(string suggestedName, string slidesJson)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Exporter en présentation PowerPoint (.pptx)",
+            FileName = SanitizeFileName(suggestedName),
+            DefaultExt = ".pptx",
+            Filter = "Présentation PowerPoint (*.pptx)|*.pptx"
+        };
+        if (dlg.ShowDialog() != true) return;
+        File.WriteAllBytes(dlg.FileName, DocxService.ExportPptx(slidesJson));
+        PostToWeb(new { action = "fileSaved", path = dlg.FileName });
+    }
+
+    private void HandleExportXlsx(string suggestedName, string sheetsJson)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Exporter en classeur Excel (.xlsx)",
+            FileName = SanitizeFileName(suggestedName),
+            DefaultExt = ".xlsx",
+            Filter = "Classeur Excel (*.xlsx)|*.xlsx"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        using var sheetsDoc = JsonDocument.Parse(sheetsJson);
+        var sheetList = sheetsDoc.RootElement.EnumerateArray().ToList();
+        if (sheetList.Count == 0) return;
+
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
+        {
+            var sbTypes = new StringBuilder();
+            sbTypes.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">");
+            sbTypes.Append("<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>");
+            sbTypes.Append("<Default Extension=\"xml\" ContentType=\"application/xml\"/>");
+            sbTypes.Append("<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>");
+
+            var sbWb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>");
+            var sbWbRels = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+
+            for (int i = 0; i < sheetList.Count; i++)
+            {
+                int idx = i + 1;
+                var sh = sheetList[i];
+                var shName = sh.TryGetProperty("name", out var sn) ? sn.GetString() ?? $"Feuille {idx}" : $"Feuille {idx}";
+                var escapedName = System.Security.SecurityElement.Escape(shName);
+                sbTypes.Append($"<Override PartName=\"/xl/worksheets/sheet{idx}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+                sbWb.Append($"<sheet name=\"{escapedName}\" sheetId=\"{idx}\" r:id=\"rId{idx}\"/>");
+                sbWbRels.Append($"<Relationship Id=\"rId{idx}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{idx}.xml\"/>");
+
+                var rows = new SortedDictionary<int, List<(string Ref, string Raw, string Val)>>();
+                if (sh.TryGetProperty("cells", out var cellsEl))
+                {
+                    foreach (var prop in cellsEl.EnumerateObject())
+                    {
+                        var cellRef = prop.Name;
+                        var raw = prop.Value.GetString() ?? "";
+                        var val = sh.TryGetProperty("evals", out var evEl) && evEl.TryGetProperty(cellRef, out var evVal)
+                            ? evVal.GetString() ?? raw
+                            : raw;
+                        int rNum = int.TryParse(new string(cellRef.SkipWhile(char.IsLetter).ToArray()), out var rn) ? rn : 1;
+                        if (!rows.ContainsKey(rNum)) rows[rNum] = new();
+                        rows[rNum].Add((cellRef, raw, val));
+                    }
+                }
+
+                var sbSheet = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+                foreach (var kv in rows)
+                {
+                    sbSheet.Append($"<row r=\"{kv.Key}\">");
+                    foreach (var (cellRef, raw, val) in kv.Value.OrderBy(x => x.Ref.Length).ThenBy(x => x.Ref))
+                    {
+                        if (raw.StartsWith("="))
+                        {
+                            var fEsc = System.Security.SecurityElement.Escape(raw[1..]);
+                            if (double.TryParse(val, NumberStyles.Any, CultureInfo.InvariantCulture, out _))
+                                sbSheet.Append($"<c r=\"{cellRef}\"><f>{fEsc}</f><v>{val}</v></c>");
+                            else
+                                sbSheet.Append($"<c r=\"{cellRef}\" t=\"str\"><f>{fEsc}</f><v>{System.Security.SecurityElement.Escape(val)}</v></c>");
+                        }
+                        else if (double.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out _))
+                        {
+                            sbSheet.Append($"<c r=\"{cellRef}\"><v>{raw}</v></c>");
+                        }
+                        else
+                        {
+                            sbSheet.Append($"<c r=\"{cellRef}\" t=\"inlineStr\"><is><t>{System.Security.SecurityElement.Escape(raw)}</t></is></c>");
+                        }
+                    }
+                    sbSheet.Append("</row>");
+                }
+                sbSheet.Append("</sheetData></worksheet>");
+                WriteZipEntry(zip, $"xl/worksheets/sheet{idx}.xml", sbSheet.ToString());
+            }
+
+            sbTypes.Append("</Types>");
+            sbWb.Append("</sheets></workbook>");
+            sbWbRels.Append("</Relationships>");
+
+            WriteZipEntry(zip, "[Content_Types].xml", sbTypes.ToString());
+            WriteZipEntry(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
+            WriteZipEntry(zip, "xl/workbook.xml", sbWb.ToString());
+            WriteZipEntry(zip, "xl/_rels/workbook.xml.rels", sbWbRels.ToString());
+        }
+
+        File.WriteAllBytes(dlg.FileName, ms.ToArray());
+        PostToWeb(new { action = "fileSaved", path = dlg.FileName });
+    }
+
+    private void HandleImportXlsx(string path, string docName)
+    {
+        using var zip = ZipFile.OpenRead(path);
+        var sharedStrings = new List<string>();
+        var ssEntry = zip.GetEntry("xl/sharedStrings.xml");
+        if (ssEntry != null)
+        {
+            using var s = ssEntry.Open();
+            var xdoc = XDocument.Load(s);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            foreach (var si in xdoc.Descendants(ns + "si"))
+                sharedStrings.Add(string.Concat(si.Descendants(ns + "t").Select(t => t.Value)));
+        }
+
+        var sheetNames = new List<string>();
+        var wbEntry = zip.GetEntry("xl/workbook.xml");
+        if (wbEntry != null)
+        {
+            using var s = wbEntry.Open();
+            var xdoc = XDocument.Load(s);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            foreach (var sh in xdoc.Descendants(ns + "sheet"))
+                sheetNames.Add(sh.Attribute("name")?.Value ?? "Feuille");
+        }
+
+        var sheetEntries = zip.Entries
+            .Where(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase) && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.FullName.Length).ThenBy(e => e.FullName)
+            .ToList();
+
+        var parsedSheets = new List<object>();
+        for (int i = 0; i < sheetEntries.Count; i++)
+        {
+            var cells = new Dictionary<string, string>();
+            using var s = sheetEntries[i].Open();
+            var xdoc = XDocument.Load(s);
+            XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            foreach (var c in xdoc.Descendants(ns + "c"))
+            {
+                var rRef = c.Attribute("r")?.Value;
+                if (string.IsNullOrEmpty(rRef)) continue;
+                var f = c.Element(ns + "f")?.Value;
+                if (!string.IsNullOrEmpty(f)) { cells[rRef] = "=" + f; continue; }
+                var t = c.Attribute("t")?.Value;
+                var v = c.Element(ns + "v")?.Value ?? "";
+                if (t == "s" && int.TryParse(v, out int ssIdx) && ssIdx >= 0 && ssIdx < sharedStrings.Count)
+                    cells[rRef] = sharedStrings[ssIdx];
+                else if (t == "inlineStr")
+                    cells[rRef] = c.Element(ns + "is")?.Element(ns + "t")?.Value ?? "";
+                else if (!string.IsNullOrEmpty(v))
+                    cells[rRef] = v;
+            }
+            parsedSheets.Add(new
+            {
+                name = i < sheetNames.Count ? sheetNames[i] : $"Feuille {i + 1}",
+                cells
+            });
+        }
+
+        PostToWeb(new { action = "xlsxOpened", name = docName, sheets = parsedSheets });
+    }
+
+    private static void WriteZipEntry(ZipArchive zip, string entryName, string content)
+    {
+        var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+        using var sw = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+        sw.Write(content);
+    }
+
     private static string SanitizeFileName(string name)
     {
         foreach (char c in Path.GetInvalidFileNameChars())
@@ -400,6 +678,11 @@ public partial class MainWindow : Window
 
     private void PostToWeb(object payload)
     {
-        WebView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+        var json = JsonSerializer.Serialize(payload);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (WebView.CoreWebView2 != null)
+                WebView.CoreWebView2.PostWebMessageAsJson(json);
+        });
     }
 }
