@@ -203,10 +203,17 @@
             <option value="72pt">72 pt</option>
           </select>
           <select id="lineHeightSelect" class="tb-select" title="Interligne">
-            <option value="1.35">1.35×</option>
-            <option value="1.72" selected>1.7×</option>
-            <option value="2.05">2.0×</option>
-            <option value="2.4">2.4×</option>
+            <option value="1.0">1.0 (Simple)</option>
+            <option value="1.15">1.15</option>
+            <option value="1.5" selected>1.5</option>
+            <option value="1.75">1.75</option>
+            <option value="2.0">2.0 (Double)</option>
+            <option value="2.5">2.5</option>
+          </select>
+          <select id="paraSpacingSelect" class="tb-select" title="Espace entre paragraphes">
+            <option value="0.2em">Parag. serré</option>
+            <option value="0.6em" selected>Parag. normal</option>
+            <option value="1.1em">Parag. aéré</option>
           </select>
           <div class="tb-divider"></div>
           <button class="tb-btn tactile" data-cmd="bold" title="Gras (Ctrl+B)"><b>G</b></button>
@@ -417,6 +424,18 @@
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
         <button class="pill-btn tactile" id="btnDefCancel">Annuler</button>
         <button class="pill-btn pill-accent tactile" id="btnDefSave">Insérer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Link URL Modal -->
+  <div class="modal-backdrop" id="linkModal">
+    <div class="modal-card" style="max-width:400px">
+      <div style="font-size:15px;font-weight:600;margin-bottom:10px">Insérer un lien hypertexte</div>
+      <input type="url" class="spotlight-input" id="linkUrlInput" placeholder="https://exemple.com" />
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button class="pill-btn tactile" id="btnLinkCancel">Annuler</button>
+        <button class="pill-btn pill-accent tactile" id="btnLinkConfirm">Appliquer</button>
       </div>
     </div>
   </div>
