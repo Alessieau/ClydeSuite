@@ -17,66 +17,83 @@ public static class DocxService
     private static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
     // --- Export HTML -> Valid Word .docx ---
-    public static byte[] ExportDocx(string htmlContent)
+    public static byte[] ExportDocx(string htmlContent, string orientation = "portrait")
     {
+        bool isLandscape = orientation.StartsWith("landscape", StringComparison.OrdinalIgnoreCase);
+        bool isSplit2 = string.Equals(orientation, "landscape-split", StringComparison.OrdinalIgnoreCase);
         var bodyXml = new StringBuilder();
-        var blocks = ExtractTopBlocks(htmlContent);
+        var sections = isSplit2
+            ? Regex.Split(htmlContent ?? "", @"<div[^>]*class=""clyde-page-break""[^>]*>.*?</div>", RegexOptions.IgnoreCase | RegexOptions.Singleline)
+            : new[] { htmlContent ?? "" };
 
-        foreach (var block in blocks)
+        for (int sIdx = 0; sIdx < sections.Length; sIdx++)
         {
-            var tag = block.Tag;
-            if (tag == "table")
+            var blocks = ExtractTopBlocks(sections[sIdx]);
+            foreach (var block in blocks)
             {
-                bodyXml.Append(BuildWordTable(block.InnerHtml));
-                continue;
-            }
-            if (tag == "hr")
-            {
-                bodyXml.Append("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"CCCCCC\"/></w:pBdr></w:pPr></w:p>");
-                continue;
-            }
-            if (tag == "ul" || tag == "ol")
-            {
-                var lis = Regex.Matches(block.InnerHtml, @"<li[^>]*>(.*?)</li>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
-                int idx = 1;
-                foreach (Match li in lis)
+                var tag = block.Tag;
+                if (tag == "table")
                 {
-                    var prefix = tag == "ol" ? $"{idx++}. " : "• ";
-                    bodyXml.Append("<w:p><w:pPr><w:ind w:left=\"420\"/></w:pPr>");
-                    bodyXml.Append($"<w:r><w:t xml:space=\"preserve\">{SecurityElement.Escape(prefix)}</w:t></w:r>");
-                    bodyXml.Append(BuildRuns(li.Groups[1].Value));
-                    bodyXml.Append("</w:p>");
+                    bodyXml.Append(BuildWordTable(block.InnerHtml));
+                    continue;
                 }
-                continue;
+                if (tag == "hr")
+                {
+                    bodyXml.Append("<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"CCCCCC\"/></w:pBdr></w:pPr></w:p>");
+                    continue;
+                }
+                if (tag == "ul" || tag == "ol")
+                {
+                    var lis = Regex.Matches(block.InnerHtml, @"<li[^>]*>(.*?)</li>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                    int idx = 1;
+                    foreach (Match li in lis)
+                    {
+                        var prefix = tag == "ol" ? $"{idx++}. " : "• ";
+                        bodyXml.Append("<w:p><w:pPr><w:ind w:left=\"420\"/></w:pPr>");
+                        bodyXml.Append($"<w:r><w:t xml:space=\"preserve\">{SecurityElement.Escape(prefix)}</w:t></w:r>");
+                        bodyXml.Append(BuildRuns(li.Groups[1].Value));
+                        bodyXml.Append("</w:p>");
+                    }
+                    continue;
+                }
+
+                string pStyle = tag switch
+                {
+                    "h1" => "<w:pStyle w:val=\"Heading1\"/>",
+                    "h2" => "<w:pStyle w:val=\"Heading2\"/>",
+                    "h3" => "<w:pStyle w:val=\"Heading3\"/>",
+                    "blockquote" => "<w:ind w:left=\"480\"/><w:pBdr><w:left w:val=\"single\" w:sz=\"12\" w:space=\"8\" w:color=\"7C6BFF\"/></w:pBdr>",
+                    "pre" => "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F4F4F6\"/>",
+                    _ => ""
+                };
+
+                bodyXml.Append("<w:p>");
+                if (!string.IsNullOrEmpty(pStyle)) bodyXml.Append($"<w:pPr>{pStyle}</w:pPr>");
+                bodyXml.Append(BuildRuns(block.InnerHtml, tag == "h1" ? 40 : tag == "h2" ? 30 : tag == "h3" ? 26 : 22, tag is "h1" or "h2" or "h3", tag == "pre"));
+                bodyXml.Append("</w:p>");
             }
 
-            string pStyle = tag switch
-            {
-                "h1" => "<w:pStyle w:val=\"Heading1\"/>",
-                "h2" => "<w:pStyle w:val=\"Heading2\"/>",
-                "h3" => "<w:pStyle w:val=\"Heading3\"/>",
-                "blockquote" => "<w:ind w:left=\"480\"/><w:pBdr><w:left w:val=\"single\" w:sz=\"12\" w:space=\"8\" w:color=\"7C6BFF\"/></w:pBdr>",
-                "pre" => "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F4F4F6\"/>",
-                _ => ""
-            };
-
-            bodyXml.Append("<w:p>");
-            if (!string.IsNullOrEmpty(pStyle)) bodyXml.Append($"<w:pPr>{pStyle}</w:pPr>");
-            bodyXml.Append(BuildRuns(block.InnerHtml, tag == "h1" ? 40 : tag == "h2" ? 30 : tag == "h3" ? 26 : 22, tag is "h1" or "h2" or "h3", tag == "pre"));
-            bodyXml.Append("</w:p>");
+            if (isSplit2 && sIdx < sections.Length - 1)
+                bodyXml.Append("<w:p><w:r><w:br w:type=\"column\"/></w:r></w:p>");
         }
 
         if (bodyXml.Length == 0) bodyXml.Append("<w:p/>");
 
+        string sectPr = isSplit2
+            ? "<w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/><w:pgMar w:top=\"1134\" w:right=\"850\" w:bottom=\"1134\" w:left=\"850\"/><w:cols w:num=\"2\" w:space=\"680\" w:sep=\"1\"/></w:sectPr>"
+            : isLandscape
+                ? "<w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\"/></w:sectPr>"
+                : "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\"/></w:sectPr>";
+
         string documentXml =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
             "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
-            "<w:body>" + bodyXml + "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\"/></w:sectPr></w:body></w:document>";
+            "<w:body>" + bodyXml + sectPr + "</w:body></w:document>";
 
         string stylesXml =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
             "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
-            "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:style>" +
+            "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:style>" +
             "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:b/><w:sz w:val=\"40\"/></w:rPr></w:style>" +
             "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:b/><w:sz w:val=\"30\"/></w:rPr></w:style>" +
             "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:b/><w:sz w:val=\"26\"/></w:rPr></w:style>" +
@@ -225,6 +242,8 @@ public static class DocxService
     {
         var list = new List<(string, string)>();
         var cleaned = Regex.Replace(html ?? "", @"<div[^>]*class=""clyde-page-break""[^>]*>.*?</div>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        cleaned = Regex.Replace(cleaned, @"<div[^>]*class=""clyde-code-head""[^>]*>.*?</div>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        cleaned = Regex.Replace(cleaned, @"<div[^>]*class=""clyde-code-wrap""[^>]*>(.*?)</div>", "$1", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var matches = Regex.Matches(cleaned, @"<(h1|h2|h3|p|ul|ol|blockquote|pre|table|div|details|hr)[^>]*>(?:(.*?)</\1>)?", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         if (matches.Count == 0)
         {

@@ -61,7 +61,7 @@
         <span class="ram-pill" id="ramPill" title="Mémoire privée du processus natif"><span class="ram-dot"></span> <span id="ramValue">-- Mo</span></span>
         <div style="display:flex;gap:5px">
           <button class="icon-pill-btn tactile" id="btnSpotlight" title="Palette rapide (Ctrl+K)">⌘K</button>
-          <button class="icon-pill-btn tactile" id="btnSettings" title="Paramètres">⚙</button>
+          <button class="icon-pill-btn tactile" id="btnSettings" title="Paramètres"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
         </div>
       </div>
     </aside>
@@ -78,7 +78,7 @@
               <p class="hub-sub">Glissez-déposez vos images, tapez <code>/</code> pour insérer des blocs, ou chiffrez en AES-256.</p>
             </div>
             <div class="hub-actions-row">
-              <button class="pill-btn tactile" id="btnHubJoinCollab">👥 Rejoindre un doc</button>
+              <button class="pill-btn tactile" id="btnHubJoinCollab"><svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg> Rejoindre un doc</button>
               <button class="pill-btn tactile" id="btnHubOpen">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
                 Ouvrir un fichier
@@ -137,17 +137,22 @@
 
         <div class="app-topbar window-drag-zone">
           <div class="app-topbar-group">
-            <button class="pill-btn tactile" data-back="hub">← Hub</button>
-            <button class="tb-btn tactile" id="btnToggleFocus" title="Mode Focus (F11)">⛶</button>
+            <button class="pill-btn tactile" data-back="hub"><svg class="icon" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg> Hub</button>
+            <button class="tb-btn tactile" id="btnToggleFocus" title="Mode Focus (F11)"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg></button>
             <input type="text" class="title-input" id="writeTitle" value="Document sans titre" spellcheck="false" />
             <span class="save-pill" id="writeSavePill">Enregistré</span>
           </div>
           <div class="app-topbar-group">
-            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur ce document uniquement">👥 Collaborer</button>
-            <button class="pill-btn tactile" id="btnPageSetup" title="Configuration de page (Marges, Orientation, Format)">⚙ Page</button>
-            <button class="pill-btn tactile" id="btnWriteTheme" title="Papier clair / sombre">Papier</button>
-            <button class="pill-btn tactile" id="btnWriteLock" title="Chiffrer en AES-256 (.clydelock)">🔒 Chiffrer</button>
-            <button class="pill-btn tactile" id="btnWriteExport" title="Exporter (.docx, .html, .md, .txt, .clyde)">Exporter ▾</button>
+            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur ce document uniquement"><svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg> Collaborer</button>
+            <select id="pageLayoutSelect" class="pill-select tactile" title="Type de page (Portrait / Paysage / Paysage divisé par 2)">
+              <option value="portrait">Portrait</option>
+              <option value="landscape">Paysage</option>
+              <option value="landscape-split">Paysage ÷2</option>
+            </select>
+            <button class="pill-btn tactile" id="btnPageSetup" title="Configuration de page (Marges, Orientation, Format)"><svg class="icon" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg> Page</button>
+            <button class="pill-btn tactile" id="btnWriteTheme" title="Papier clair / sombre"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg> Papier</button>
+            <button class="pill-btn tactile" id="btnWriteLock" title="Chiffrer en AES-256 (.clydelock)"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> Chiffrer</button>
+            <button class="pill-btn tactile" id="btnWriteExport" title="Exporter (.docx, .html, .md, .txt, .clyde)"><svg class="icon" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg> Exporter</button>
             <button class="pill-btn pill-accent tactile" id="btnWritePdf">PDF</button>
           </div>
         </div>
@@ -165,8 +170,8 @@
         </div>
 
         <div class="toolbar">
-          <button class="tb-btn tactile" data-cmd="undo" title="Annuler (Ctrl+Z)">↶</button>
-          <button class="tb-btn tactile" data-cmd="redo" title="Rétablir (Ctrl+Y)">↷</button>
+          <button class="tb-btn tactile" data-cmd="undo" title="Annuler (Ctrl+Z)"><svg class="icon" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg></button>
+          <button class="tb-btn tactile" data-cmd="redo" title="Rétablir (Ctrl+Y)"><svg class="icon" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"></path><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"></path></svg></button>
           <div class="tb-divider"></div>
           <select id="blockSelect" class="tb-select" title="Style de bloc">
             <option value="P">Paragraphe</option>
@@ -202,53 +207,55 @@
             <option value="48pt">48 pt</option>
             <option value="72pt">72 pt</option>
           </select>
-          <select id="lineHeightSelect" class="tb-select" title="Interligne">
+          <select id="lineHeightSelect" class="tb-select" title="Interligne normalisé">
             <option value="1.0">1.0 (Simple)</option>
-            <option value="1.15">1.15</option>
-            <option value="1.5" selected>1.5</option>
-            <option value="1.75">1.75</option>
+            <option value="1.15" selected>1.15 (Normal)</option>
+            <option value="1.3">1.3</option>
+            <option value="1.5">1.5</option>
             <option value="2.0">2.0 (Double)</option>
             <option value="2.5">2.5</option>
           </select>
-          <select id="paraSpacingSelect" class="tb-select" title="Espace entre paragraphes">
-            <option value="0.2em">Parag. serré</option>
-            <option value="0.6em" selected>Parag. normal</option>
-            <option value="1.1em">Parag. aéré</option>
+          <select id="paraSpacingSelect" class="tb-select" title="Espace après paragraphe (pt)">
+            <option value="0pt" selected>Parag. 0 pt</option>
+            <option value="4pt">Parag. 4 pt</option>
+            <option value="8pt">Parag. 8 pt (Word)</option>
+            <option value="12pt">Parag. 12 pt</option>
           </select>
           <div class="tb-divider"></div>
           <button class="tb-btn tactile" data-cmd="bold" title="Gras (Ctrl+B)"><b>G</b></button>
           <button class="tb-btn tactile" data-cmd="italic" title="Italique (Ctrl+I)"><i>I</i></button>
           <button class="tb-btn tactile" data-cmd="underline" title="Souligné (Ctrl+U)"><u>S</u></button>
           <button class="tb-btn tactile" data-cmd="strikeThrough" title="Barré"><s>B</s></button>
-          <button class="tb-btn tactile" id="btnTextColor" title="Couleur du texte"><span style="border-bottom:2.5px solid var(--accent)">A</span></button>
-          <button class="tb-btn tactile" id="btnHighlightColor" title="Surligner le texte">🖍</button>
-          <button class="tb-btn tactile" data-cmd="removeFormat" title="Effacer la mise en forme">Tx</button>
+          <button class="tb-btn tactile" id="btnTextColor" title="Couleur du texte"><span style="border-bottom:2.5px solid var(--accent);line-height:1.05;font-weight:700">A</span></button>
+          <button class="tb-btn tactile" id="btnHighlightColor" title="Surligner le texte"><svg class="icon" viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"></path><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"></path></svg></button>
+          <button class="tb-btn tactile" data-cmd="removeFormat" title="Effacer la mise en forme (Ctrl+Espace)"><svg class="icon" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"></path><path d="M22 21H7"></path><path d="m5 11 9 9"></path></svg></button>
           <div class="tb-divider"></div>
-          <button class="tb-btn tb-accent tactile" data-cmd="subscript" title="Indice (tapez _2 ou Ctrl+,)">x<sub>2</sub></button>
-          <button class="tb-btn tb-accent tactile" data-cmd="superscript" title="Exposant (tapez ^2 ou Ctrl+.)">x<sup>2</sup></button>
-          <button class="tb-btn tactile" id="btnSymbols" title="Palette d'indices & symboles">Ω</button>
-          <button class="tb-btn tactile" id="btnAsciiTitle" title="Insérer un titre ASCII">ASCII</button>
+          <button class="tb-btn tb-accent tactile" data-cmd="subscript" title="Indice (tapez _2 ou Ctrl+,)" style="font-family:Georgia,serif">x<sub>2</sub></button>
+          <button class="tb-btn tb-accent tactile" data-cmd="superscript" title="Exposant (tapez ^2 ou Ctrl+.)" style="font-family:Georgia,serif">x<sup>2</sup></button>
+          <button class="tb-btn tactile" id="btnSymbols" title="Palette d'indices & symboles" style="font-family:Georgia,serif">Ω</button>
+          <button class="tb-btn tactile" id="btnAsciiTitle" title="Insérer un titre ASCII" style="font-size:10.5px;font-weight:700;letter-spacing:0.04em">ASCII</button>
           <div class="tb-divider"></div>
-          <button class="tb-btn tactile" data-cmd="justifyLeft" title="Gauche">≡</button>
-          <button class="tb-btn tactile" data-cmd="justifyCenter" title="Centrer">≣</button>
-          <button class="tb-btn tactile" data-cmd="justifyRight" title="Droite">≢</button>
-          <button class="tb-btn tactile" data-cmd="justifyFull" title="Justifier">▤</button>
-          <button class="tb-btn tactile" data-cmd="outdent" title="Réduire retrait">⇤</button>
-          <button class="tb-btn tactile" data-cmd="indent" title="Augmenter retrait">⇥</button>
+          <button class="tb-btn tactile" data-cmd="justifyLeft" title="Aligner à gauche (Ctrl+L)"><svg class="icon" viewBox="0 0 24 24"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="15" y1="12" x2="3" y2="12"></line><line x1="17" y1="18" x2="3" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" data-cmd="justifyCenter" title="Centrer (Ctrl+E)"><svg class="icon" viewBox="0 0 24 24"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="18" y1="12" x2="6" y2="12"></line><line x1="20" y1="18" x2="4" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" data-cmd="justifyRight" title="Aligner à droite (Ctrl+R)"><svg class="icon" viewBox="0 0 24 24"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="12" x2="9" y2="12"></line><line x1="21" y1="18" x2="7" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" data-cmd="justifyFull" title="Justifier (Ctrl+J)"><svg class="icon" viewBox="0 0 24 24"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="12" x2="3" y2="12"></line><line x1="21" y1="18" x2="3" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" data-cmd="outdent" title="Réduire retrait (Shift+Tab)"><svg class="icon" viewBox="0 0 24 24"><polyline points="7 8 3 12 7 16"></polyline><line x1="21" y1="6" x2="11" y2="6"></line><line x1="21" y1="12" x2="11" y2="12"></line><line x1="21" y1="18" x2="11" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" data-cmd="indent" title="Augmenter retrait (Tab)"><svg class="icon" viewBox="0 0 24 24"><polyline points="3 8 7 12 3 16"></polyline><line x1="21" y1="6" x2="11" y2="6"></line><line x1="21" y1="12" x2="11" y2="12"></line><line x1="21" y1="18" x2="11" y2="18"></line></svg></button>
           <div class="tb-divider"></div>
-          <button class="tb-btn tactile" data-cmd="insertUnorderedList" title="Puces">•≡</button>
-          <button class="tb-btn tactile" data-cmd="insertOrderedList" title="Numéros">1.</button>
-          <button class="tb-btn tactile" id="btnWriteChecklist" title="Checklist interactive">☑</button>
-          <button class="tb-btn tactile" id="btnWriteToggle" title="Titre / bloc déployable (Notion)">▸</button>
-          <button class="tb-btn tactile" id="btnWriteDef" title="Bloc Définition">🏷</button>
-          <button class="tb-btn tactile" id="btnWriteTag" title="Étiquette colorée (clic pour changer de couleur)">◈</button>
-          <button class="tb-btn tactile" id="btnWriteCols" title="2 Colonnes côte à côte">▥</button>
-          <button class="tb-btn tactile" id="btnWriteCallout" title="Encadré note">❝</button>
-          <button class="tb-btn tactile" id="btnWriteLink" title="Insérer un lien">🔗</button>
-          <button class="tb-btn tactile" id="btnWriteImage" title="Insérer une image (ou glisser-déposer)">🖼</button>
-          <button class="tb-btn tactile" id="btnWriteTable" title="Insérer tableau">⊞</button>
-          <button class="tb-btn tactile" id="btnWriteHr" title="Ligne horizontale">—</button>
-          <button class="tb-btn tactile" id="btnWriteFind" title="Rechercher (Ctrl+F)">🔍</button>
+          <button class="tb-btn tactile" data-cmd="insertUnorderedList" title="Puces (Ctrl+Shift+L)"><svg class="icon" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" data-cmd="insertOrderedList" title="Liste numérotée"><svg class="icon" viewBox="0 0 24 24"><line x1="10" y1="6" x2="21" y2="6"></line><line x1="10" y1="12" x2="21" y2="12"></line><line x1="10" y1="18" x2="21" y2="18"></line><path d="M4 6h1v4"></path><path d="M4 10h2"></path><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"></path></svg></button>
+          <button class="tb-btn tactile" id="btnWriteChecklist" title="Checklist interactive"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"></rect><polyline points="8 12 11 15 16 9"></polyline></svg></button>
+          <button class="tb-btn tactile" id="btnWriteToggle" title="Titre / bloc déployable"><svg class="icon" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"></polyline></svg></button>
+          <button class="tb-btn tactile" id="btnWriteDef" title="Étiquette Définition au survol"><svg class="icon" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg></button>
+          <button class="tb-btn tactile" id="btnWriteTag" title="Étiquette colorée"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2H2v10l9.29 9.29a1 1 0 0 0 1.41 0l8.59-8.59a1 1 0 0 0 0-1.41Z"></path><circle cx="7" cy="7" r="1.2"></circle></svg></button>
+          <button class="tb-btn tactile" id="btnWriteCols" title="2 Colonnes côte à côte"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="12" y1="4" x2="12" y2="20"></line></svg></button>
+          <button class="tb-btn tactile" id="btnWriteCallout" title="Encadré note"><svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></button>
+          <button class="tb-btn tactile" id="btnWriteCode" title="Bloc de code coloré (/code)" style="font-family:var(--font-mono);font-size:11px;font-weight:700">&lt;/&gt;</button>
+          <button class="tb-btn tactile" id="btnWriteLink" title="Insérer un lien (Ctrl+Shift+K)"><svg class="icon" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></button>
+          <button class="tb-btn tactile" id="btnWriteImage" title="Insérer une image"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg></button>
+          <button class="tb-btn tactile" id="btnWriteTable" title="Insérer tableau"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="12" y1="3" x2="12" y2="21"></line></svg></button>
+          <button class="tb-btn tactile" id="btnWriteHr" title="Séparateur horizontal"><svg class="icon" viewBox="0 0 24 24"><line x1="4" y1="12" x2="20" y2="12"></line></svg></button>
+          <button class="tb-btn tactile" id="btnWriteFind" title="Rechercher &amp; remplacer (Ctrl+F / Ctrl+H)"><svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></button>
 
           <div class="ios-popover" id="symbolPopover">
             <div style="font-size:11px;color:var(--text-secondary);font-weight:600">Indices, Exposants &amp; Symboles</div>
@@ -309,45 +316,45 @@
 
         <div class="app-topbar window-drag-zone">
           <div class="app-topbar-group">
-            <button class="pill-btn tactile" data-back="hub">← Hub</button>
+            <button class="pill-btn tactile" data-back="hub"><svg class="icon" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg> Hub</button>
             <input type="text" class="title-input" id="sheetTitle" value="Feuille de calcul" spellcheck="false" />
           </div>
           <div class="app-topbar-group">
-            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur ce classeur uniquement">👥 Collaborer</button>
-            <button class="pill-btn tactile" id="btnSheetChart" title="Générer un graphique sur la sélection">📊 Graphique</button>
-            <button class="pill-btn tactile" id="btnSheetCond" title="Mise en forme conditionnelle">🎨 Cond.</button>
-            <button class="pill-btn tactile" id="btnSheetFreeze" title="Figer la ligne 1">❄ Figer</button>
+            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur ce classeur uniquement"><svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg> Collaborer</button>
+            <button class="pill-btn tactile" id="btnSheetChart" title="Générer un graphique sur la sélection"><svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg> Graphique</button>
+            <button class="pill-btn tactile" id="btnSheetCond" title="Mise en forme conditionnelle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg> Cond.</button>
+            <button class="pill-btn tactile" id="btnSheetFreeze" title="Figer la ligne 1"><svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="2" x2="12" y2="22"></line><line x1="2" y1="12" x2="22" y2="12"></line><line x1="5" y1="5" x2="19" y2="19"></line><line x1="19" y1="5" x2="5" y2="19"></line></svg> Figer</button>
             <button class="pill-btn tactile" id="btnSheetPdf">PDF</button>
             <button class="pill-btn tactile" id="btnSheetCsv">CSV</button>
             <button class="pill-btn pill-accent tactile" id="btnSheetXlsx" title="Exporter au format Excel (.xlsx)">Excel .xlsx</button>
           </div>
         </div>
         <div class="toolbar">
-          <button class="tb-btn tactile" id="btnSheetUndo" title="Annuler (Ctrl+Z)">↶</button>
-          <button class="tb-btn tactile" id="btnSheetRedo" title="Rétablir (Ctrl+Y)">↷</button>
+          <button class="tb-btn tactile" id="btnSheetUndo" title="Annuler (Ctrl+Z)"><svg class="icon" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg></button>
+          <button class="tb-btn tactile" id="btnSheetRedo" title="Rétablir (Ctrl+Y)"><svg class="icon" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"></path><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"></path></svg></button>
           <div class="tb-divider"></div>
           <button class="tb-btn tactile" id="btnSheetBold" title="Gras"><b>G</b></button>
           <button class="tb-btn tactile" id="btnSheetItalic" title="Italique"><i>I</i></button>
           <button class="tb-btn tactile" id="btnSheetUnderline" title="Souligné"><u>S</u></button>
-          <input type="color" class="custom-color-input" id="sheetTextColor" value="#f2f0eb" title="Couleur du texte" />
-          <input type="color" class="custom-color-input" id="sheetBgColor" value="#242421" title="Couleur de fond" />
+          <input type="color" class="custom-color-input" id="sheetTextColor" value="#f5f5f7" title="Couleur du texte" />
+          <input type="color" class="custom-color-input" id="sheetBgColor" value="#1d1d23" title="Couleur de fond" />
           <div class="tb-divider"></div>
-          <button class="tb-btn tactile" id="btnSheetAlignL" title="Aligner à gauche">≡</button>
-          <button class="tb-btn tactile" id="btnSheetAlignC" title="Centrer">≣</button>
-          <button class="tb-btn tactile" id="btnSheetAlignR" title="Aligner à droite">≢</button>
+          <button class="tb-btn tactile" id="btnSheetAlignL" title="Aligner à gauche"><svg class="icon" viewBox="0 0 24 24"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="15" y1="12" x2="3" y2="12"></line><line x1="17" y1="18" x2="3" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" id="btnSheetAlignC" title="Centrer"><svg class="icon" viewBox="0 0 24 24"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="18" y1="12" x2="6" y2="12"></line><line x1="20" y1="18" x2="4" y2="18"></line></svg></button>
+          <button class="tb-btn tactile" id="btnSheetAlignR" title="Aligner à droite"><svg class="icon" viewBox="0 0 24 24"><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="12" x2="9" y2="12"></line><line x1="21" y1="18" x2="7" y2="18"></line></svg></button>
           <div class="tb-divider"></div>
           <button class="tb-btn tactile" id="btnSheetEuro" title="Euro (€)">€</button>
           <button class="tb-btn tactile" id="btnSheetPercent" title="Pourcentage (%)">%</button>
           <button class="tb-btn tactile" id="btnSheetDec" title="2 Décimales (.00)">.00</button>
           <div class="tb-divider"></div>
           <button class="tb-btn tb-accent tactile" id="btnSheetAutoSum" title="Somme rapide (Σ)">Σ</button>
-          <button class="tb-btn tactile" id="btnSheetSort" title="Trier A→Z">A↓Z</button>
-          <button class="tb-btn tactile" id="btnSheetSortDesc" title="Trier Z→A">Z↑A</button>
-          <button class="tb-btn tactile" id="btnSheetImg" title="Insérer image">🖼</button>
+          <button class="tb-btn tactile" id="btnSheetSort" title="Trier A→Z" style="font-size:11px;font-weight:600">A↓Z</button>
+          <button class="tb-btn tactile" id="btnSheetSortDesc" title="Trier Z→A" style="font-size:11px;font-weight:600">Z↑A</button>
+          <button class="tb-btn tactile" id="btnSheetImg" title="Insérer image"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg></button>
           <div class="tb-divider"></div>
           <button class="tb-btn tactile" id="btnSheetAddRow" title="Ajouter 10 lignes">+ Ligne</button>
           <button class="tb-btn tactile" id="btnSheetAddCol" title="Ajouter une colonne">+ Col</button>
-          <input type="text" id="sheetFilterInput" class="title-input" placeholder="🔍 Filtrer lignes..." style="min-width:130px;font-size:12px;background:var(--bg-elevated);padding:3px 9px" />
+          <input type="text" id="sheetFilterInput" class="title-input" placeholder="Filtrer les lignes..." style="min-width:136px;font-size:12px;background:rgba(0,0,0,0.3);padding:4px 10px" />
         </div>
         <div class="formula-bar">
           <span class="cell-ref-badge" id="cellRefBadge">A1</span>
@@ -372,22 +379,22 @@
 
         <div class="app-topbar window-drag-zone">
           <div class="app-topbar-group">
-            <button class="pill-btn tactile" data-back="hub">← Hub</button>
+            <button class="pill-btn tactile" data-back="hub"><svg class="icon" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg> Hub</button>
             <input type="text" class="title-input" id="slideTitle" value="Présentation" spellcheck="false" />
           </div>
           <div class="app-topbar-group">
-            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur cette présentation uniquement">👥 Collaborer</button>
-            <select id="slideThemeSelect" class="tb-select">
-              <option value="dark">Terracotta Dark</option>
+            <button class="pill-btn tactile btn-collab" data-collab="open" title="Collaborer sur cette présentation uniquement"><svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg> Collaborer</button>
+            <select id="slideThemeSelect" class="pill-select tactile">
+              <option value="dark">Obsidian Dark</option>
               <option value="ivory">Ivory Minimal</option>
               <option value="midnight">Midnight Gradient</option>
             </select>
-            <button class="pill-btn tactile" id="btnSlideImg">🖼 Image</button>
+            <button class="pill-btn tactile" id="btnSlideImg"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg> Image</button>
             <button class="pill-btn tactile" id="btnDupSlide">Dupliquer</button>
             <button class="pill-btn tactile" id="btnDelSlide">Suppr.</button>
             <button class="pill-btn tactile" id="btnAddSlide">+ Diapo</button>
             <button class="pill-btn tactile" id="btnSlidePptx" title="Exporter en PowerPoint (.pptx)">.pptx</button>
-            <button class="pill-btn pill-accent tactile" id="btnPresent">▶ Présenter</button>
+            <button class="pill-btn pill-accent tactile" id="btnPresent"><svg class="icon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"></polygon></svg> Présenter</button>
           </div>
         </div>
         <div class="slide-workspace">
@@ -482,7 +489,7 @@
         </label>
         <label style="display:flex;justify-content:space-between;align-items:center">
           <span>Orientation</span>
-          <select id="pgOrient" class="tb-select"><option value="portrait">Portrait</option><option value="landscape">Paysage</option></select>
+          <select id="pgOrient" class="tb-select"><option value="portrait">Portrait</option><option value="landscape">Paysage</option><option value="landscape-split">Paysage (divisé par 2)</option></select>
         </label>
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
@@ -591,8 +598,8 @@
     <div class="modal-card" style="max-width:400px">
       <div style="font-size:15px;font-weight:600;margin-bottom:10px">Mise en forme conditionnelle</div>
       <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
-        <button class="pill-btn tactile" id="condDataBars">📊 Barres de progression sur la plage</button>
-        <button class="pill-btn tactile" id="condHeatScale">🌡 Dégradé Vert → Rouge</button>
+        <button class="pill-btn tactile" id="condDataBars"><svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg> Barres de progression sur la plage</button>
+        <button class="pill-btn tactile" id="condHeatScale"><svg class="icon" viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg> Dégradé Vert → Rouge</button>
         <div style="display:flex;gap:6px;align-items:center">
           <span style="font-size:12px">Si &gt;</span>
           <input type="number" id="condThreshold" class="spotlight-input" value="100" style="padding:6px 10px" />

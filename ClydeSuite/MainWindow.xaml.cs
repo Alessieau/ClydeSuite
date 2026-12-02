@@ -236,7 +236,8 @@ public partial class MainWindow : Window
                 case "exportDocx":
                     var docxName = root.TryGetProperty("name", out var dxnProp) ? dxnProp.GetString() ?? "Document" : "Document";
                     var docxHtml = root.TryGetProperty("html", out var dxhProp) ? dxhProp.GetString() ?? "" : "";
-                    HandleExportDocx(docxName, docxHtml);
+                    var docxOrient = root.TryGetProperty("orientation", out var dxoProp) ? dxoProp.GetString() ?? "portrait" : "portrait";
+                    HandleExportDocx(docxName, docxHtml, docxOrient);
                     break;
 
                 case "exportPptx":
@@ -464,7 +465,7 @@ public partial class MainWindow : Window
 
         var printSettings = WebView.CoreWebView2.Environment.CreatePrintSettings();
         printSettings.ShouldPrintBackgrounds = false;
-        printSettings.Orientation = string.Equals(orientation, "landscape", StringComparison.OrdinalIgnoreCase)
+        printSettings.Orientation = orientation.StartsWith("landscape", StringComparison.OrdinalIgnoreCase)
             ? CoreWebView2PrintOrientation.Landscape
             : CoreWebView2PrintOrientation.Portrait;
         printSettings.MarginTop = Math.Clamp(mTop, 0.15, 2.5);
@@ -476,7 +477,7 @@ public partial class MainWindow : Window
         PostToWeb(new { action = "pdfExported", success = ok });
     }
 
-    private void HandleExportDocx(string suggestedName, string html)
+    private void HandleExportDocx(string suggestedName, string html, string orientation = "portrait")
     {
         var dlg = new SaveFileDialog
         {
@@ -486,7 +487,7 @@ public partial class MainWindow : Window
             Filter = "Document Word (*.docx)|*.docx"
         };
         if (dlg.ShowDialog() != true) return;
-        File.WriteAllBytes(dlg.FileName, DocxService.ExportDocx(html));
+        File.WriteAllBytes(dlg.FileName, DocxService.ExportDocx(html, orientation));
         PostToWeb(new { action = "fileSaved", path = dlg.FileName });
     }
 

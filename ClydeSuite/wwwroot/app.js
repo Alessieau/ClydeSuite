@@ -458,13 +458,13 @@
         card.innerHTML = `
           <div class="file-card-top">
             <span class="file-type-pill ${badgeColor}">${label}</span>
-            <button class="file-pin tactile ${item.pinned ? 'pinned' : ''}" title="Favori">★</button>
+            <button class="file-pin tactile ${item.pinned ? 'pinned' : ''}" title="Favori"><svg class="icon" style="width:13.5px;height:13.5px;${item.pinned ? 'fill:currentColor;' : ''}" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></button>
           </div>
           <div class="file-card-title">${escapeHtml(item.title)}</div>
           <div class="file-card-meta">Modifié à ${timeStr}</div>
         `;
         card.addEventListener('click', (e) => {
-          if (e.target.classList.contains('file-pin')) {
+          if (e.target.closest('.file-pin')) {
             item.pinned = !item.pinned;
             persistNow();
             renderHub();
@@ -907,12 +907,48 @@
   const pageRailItems = document.getElementById('pageRailItems');
   let spellcheckEnabled = true;
   let lastFocusedPage = null;
-  let currentLineHeight = '1.5';
-  let currentParaSpacing = '0.6em';
+  let currentLineHeight = '1.15';
+  let currentParaSpacing = '0pt';
   let slashActiveIdx = 0;
+
+  const DEFAULT_PAGE_CFG = {
+    fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22,
+    lineHeight: '1.15', paraSpacing: '0pt'
+  };
+
+  function normalizeParaSpacing(v) {
+    if (v === '0.2em') return '4pt';
+    if (v === '0.6em') return '8pt';
+    if (v === '1.1em') return '12pt';
+    return v || '0pt';
+  }
+
+  function getCurrentPageConfig(overrideCfg) {
+    const stored = items.find(i => i.id === activeId)?.pageConfig || {};
+    const merged = { ...DEFAULT_PAGE_CFG, ...stored, ...(overrideCfg || {}) };
+    merged.lineHeight = merged.lineHeight || '1.15';
+    merged.paraSpacing = normalizeParaSpacing(merged.paraSpacing);
+    return merged;
+  }
+
+  function isSplitOrient(cfg) {
+    return (cfg?.orient || getCurrentPageConfig().orient) === 'landscape-split';
+  }
+
+  function ensureParagraphSeparator() {
+    try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch {}
+  }
 
   function getPages() {
     return [...writeEditor.querySelectorAll('.clyde-page-inner')];
+  }
+
+  function getSheets() {
+    return [...writeEditor.querySelectorAll('.clyde-page')];
+  }
+
+  function getSheetOfPage(page) {
+    return page?.closest?.('.clyde-page') || page?.parentElement || null;
   }
 
   function getActivePage() {
@@ -923,6 +959,7 @@
   }
 
   function focusWriteEditor() {
+    ensureParagraphSeparator();
     const p = getActivePage();
     if (p) p.focus();
   }
@@ -938,27 +975,52 @@
   }
 
   function stylePageEl(innerEl, cfg) {
-    const sheetEl = innerEl.parentElement;
+    const sheetEl = getSheetOfPage(innerEl);
     if (!sheetEl) return;
-    const c = cfg || items.find(i => i.id === activeId)?.pageConfig || { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22, lineHeight: '1.5', paraSpacing: '0.6em' };
-    sheetEl.classList.remove('fmt-a4', 'fmt-letter', 'fmt-wide', 'orient-landscape');
+    const c = getCurrentPageConfig(cfg);
+    const split = c.orient === 'landscape-split';
+    sheetEl.classList.remove('fmt-a4', 'fmt-letter', 'fmt-wide', 'orient-landscape', 'orient-landscape-split');
     sheetEl.classList.add(`fmt-${c.fmt || 'a4'}`);
     if (c.orient === 'landscape') sheetEl.classList.add('orient-landscape');
-    sheetEl.style.padding = `${c.mTop ?? 20}mm ${c.mRight ?? 22}mm ${c.mBottom ?? 20}mm ${c.mLeft ?? 22}mm`;
-    innerEl.style.lineHeight = c.lineHeight || currentLineHeight || '1.5';
-    innerEl.style.setProperty('--para-gap', c.paraSpacing || currentParaSpacing || '0.6em');
+    else if (split) sheetEl.classList.add('orient-landscape-split');
+    const padL = split ? Math.max(8, Math.round((c.mLeft ?? 22) * 0.65)) : (c.mLeft ?? 22);
+    const padR = split ? Math.max(8, Math.round((c.mRight ?? 22) * 0.65)) : (c.mRight ?? 22);
+    sheetEl.style.padding = `${c.mTop ?? 20}mm ${padR}mm ${c.mBottom ?? 20}mm ${padL}mm`;
+    innerEl.style.lineHeight = c.lineHeight || currentLineHeight || '1.15';
+    innerEl.style.setProperty('--para-gap', c.paraSpacing || currentParaSpacing || '0pt');
     innerEl.spellcheck = spellcheckEnabled;
   }
 
-  function createPageEl(html = '<p><br></p>') {
-    const sheet = document.createElement('div');
-    sheet.className = 'clyde-page';
+  function createPageInner(html = '<p><br></p>', half = null) {
     const inner = document.createElement('div');
     inner.className = 'clyde-page-inner';
     inner.contentEditable = 'true';
+    if (half) inner.dataset.half = half;
     inner.innerHTML = html || '<p><br></p>';
-    sheet.appendChild(inner);
-    stylePageEl(inner);
+    return inner;
+  }
+
+  function createPageEl(html = '<p><br></p>', htmlRight = null, cfg = null) {
+    const c = getCurrentPageConfig(cfg);
+    const sheet = document.createElement('div');
+    sheet.className = 'clyde-page';
+    if (c.orient === 'landscape-split') {
+      const leftInner = createPageInner(html || '<p><br></p>', 'left');
+      const divider = document.createElement('div');
+      divider.className = 'clyde-split-divider';
+      divider.contentEditable = 'false';
+      divider.setAttribute('aria-hidden', 'true');
+      const rightInner = createPageInner(htmlRight !== null ? htmlRight : '<p><br></p>', 'right');
+      sheet.appendChild(leftInner);
+      sheet.appendChild(divider);
+      sheet.appendChild(rightInner);
+      stylePageEl(leftInner, c);
+      stylePageEl(rightInner, c);
+    } else {
+      const inner = createPageInner(html || '<p><br></p>');
+      sheet.appendChild(inner);
+      stylePageEl(inner, c);
+    }
     return sheet;
   }
 
@@ -966,14 +1028,31 @@
     return getPages().map(p => p.innerHTML).join('<div class="clyde-page-break"></div>');
   }
 
-  function setWriteHtml(html) {
+  function setWriteHtml(html, cfg = null) {
+    const c = getCurrentPageConfig(cfg);
     const parts = String(html || '<p><br></p>').split(/<div[^>]*class="clyde-page-break"[^>]*>.*?<\/div>/i);
     writeEditor.innerHTML = '';
-    (parts.length ? parts : ['<p><br></p>']).forEach(part => {
-      writeEditor.appendChild(createPageEl(sanitizeHtml(part || '<p><br></p>')));
-    });
+    if (c.orient === 'landscape-split') {
+      const list = parts.length ? parts : ['<p><br></p>'];
+      for (let i = 0; i < list.length; i += 2) {
+        const left = sanitizeHtml(list[i] || '<p><br></p>');
+        const right = sanitizeHtml((i + 1 < list.length ? list[i + 1] : '') || '<p><br></p>');
+        writeEditor.appendChild(createPageEl(left, right, c));
+      }
+    } else {
+      const cleanParts = [...parts];
+      while (cleanParts.length > 1) {
+        const tail = cleanParts[cleanParts.length - 1].replace(/<[^>]+>/g, '').trim();
+        if (!tail && !/<(img|table|hr|pre|details)/i.test(cleanParts[cleanParts.length - 1])) cleanParts.pop();
+        else break;
+      }
+      (cleanParts.length ? cleanParts : ['<p><br></p>']).forEach(part => {
+        writeEditor.appendChild(createPageEl(sanitizeHtml(part || '<p><br></p>'), null, c));
+      });
+    }
     lastFocusedPage = getPages()[0] || null;
     paginatePages();
+    if (typeof hydrateCodeBlocks === 'function') hydrateCodeBlocks();
   }
 
   function wrapBareTextNodes(page) {
@@ -1006,11 +1085,15 @@
           const sheet = createPageEl('');
           nextPage = sheet.querySelector('.clyde-page-inner');
           nextPage.innerHTML = '';
-          page.parentElement.after(sheet);
+          getSheetOfPage(page).after(sheet);
           pages = getPages();
         }
         const lastEl = page.lastElementChild;
         if (!lastEl) break;
+
+        if (nextPage.children.length === 1 && !nextPage.textContent.trim() && !nextPage.querySelector('img,table,hr,pre,details')) {
+          if (nextPage.firstElementChild?.tagName === 'P') nextPage.innerHTML = '';
+        }
 
         if (page.children.length > 1) {
           const caretMoved = caretNode && (lastEl === caretNode || lastEl.contains(caretNode));
@@ -1018,7 +1101,7 @@
           if (caretMoved) {
             lastFocusedPage = nextPage;
             placeCaretAtStart(lastEl);
-            nextPage.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            getSheetOfPage(nextPage)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           }
         } else if ((lastEl.tagName === 'P' || lastEl.tagName === 'DIV') && lastEl.textContent.trim().includes(' ')) {
           const words = lastEl.textContent.split(' ');
@@ -1034,7 +1117,7 @@
             if (caretNode && page.contains(caretNode)) {
               lastFocusedPage = nextPage;
               placeCaretAtEnd(splitP);
-              nextPage.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              getSheetOfPage(nextPage)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
           } else break;
         } else {
@@ -1043,14 +1126,16 @@
       }
     }
 
-    // Remove trailing empty pages only if NOT currently focused
-    pages = getPages();
-    for (let i = pages.length - 1; i >= 1; i--) {
-      const p = pages[i];
-      if (document.activeElement === p) break;
-      if (!p.textContent.trim() && !p.querySelector('img,table,hr,pre,details')) {
-        if (lastFocusedPage === p) lastFocusedPage = pages[i - 1];
-        p.parentElement.remove();
+    // Remove trailing empty sheets only if NOT currently focused
+    const sheets = getSheets();
+    for (let s = sheets.length - 1; s >= 1; s--) {
+      const sheet = sheets[s];
+      const inners = [...sheet.querySelectorAll('.clyde-page-inner')];
+      if (inners.some(p => p === document.activeElement || p.contains(document.activeElement))) break;
+      const allEmpty = inners.every(p => !p.textContent.trim() && !p.querySelector('img,table,hr,pre,details'));
+      if (allEmpty) {
+        if (inners.includes(lastFocusedPage)) lastFocusedPage = sheets[s - 1].querySelector('.clyde-page-inner');
+        sheet.remove();
       } else {
         break;
       }
@@ -1063,59 +1148,66 @@
   function setActivePageRailIdx(idx, total) {
     if (!pageRailItems) return;
     pageRailItems.querySelectorAll('.page-rail-item').forEach((el, i) => el.classList.toggle('active', i === idx));
-    document.getElementById('pageCountPill').textContent = total <= 1 ? 'Page 1' : `Page ${idx + 1} / ${total}`;
+    const pill = document.getElementById('pageCountPill');
+    if (isSplitOrient()) {
+      const half = getActivePage()?.dataset?.half === 'right' ? 'D' : 'G';
+      pill.textContent = total <= 1 ? `Feuille 1 (${half})` : `Feuille ${idx + 1} / ${total} · ${half}`;
+    } else {
+      pill.textContent = total <= 1 ? 'Page 1' : `Page ${idx + 1} / ${total}`;
+    }
   }
 
   function renderPageRail() {
-    const pages = getPages();
+    const sheets = getSheets();
     const railEl = document.getElementById('pageRail');
     if (!pageRailItems || !railEl) return;
-    railEl.classList.toggle('hidden', pages.length <= 1);
-    const activePage = getCurrentVisiblePageIdx(pages);
+    railEl.classList.toggle('hidden', sheets.length <= 1);
+    const activeSheet = getCurrentVisiblePageIdx(sheets);
 
-    if (pages.length <= 1) {
-      document.getElementById('pageCountPill').textContent = 'Page 1';
+    if (sheets.length <= 1) {
+      setActivePageRailIdx(0, 1);
       return;
     }
 
-    if (pageRailItems.children.length === pages.length) {
-      setActivePageRailIdx(activePage, pages.length);
+    if (pageRailItems.children.length === sheets.length) {
+      setActivePageRailIdx(activeSheet, sheets.length);
       return;
     }
 
     pageRailItems.innerHTML = '';
-    pages.forEach((p, idx) => {
+    sheets.forEach((sheet, idx) => {
       const btn = document.createElement('button');
-      btn.className = 'page-rail-item' + (idx === activePage ? ' active' : '');
-      btn.title = `Page ${idx + 1}`;
+      btn.className = 'page-rail-item' + (idx === activeSheet ? ' active' : '');
+      btn.title = isSplitOrient() ? `Feuille ${idx + 1} (G / D)` : `Page ${idx + 1}`;
       btn.innerHTML = `<span class="page-rail-label">${idx + 1}</span><span class="page-rail-tick"></span>`;
       btn.addEventListener('click', () => {
         manualRailLockUntil = Date.now() + 480;
-        lastFocusedPage = p;
-        setActivePageRailIdx(idx, pages.length);
-        p.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        placeCaretAtStart(p);
+        const firstInner = sheet.querySelector('.clyde-page-inner');
+        lastFocusedPage = firstInner;
+        setActivePageRailIdx(idx, sheets.length);
+        sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (firstInner) placeCaretAtStart(firstInner);
       });
       pageRailItems.appendChild(btn);
     });
-    setActivePageRailIdx(activePage, pages.length);
+    setActivePageRailIdx(activeSheet, sheets.length);
   }
 
-  function getCurrentVisiblePageIdx(pages = getPages()) {
-    if (!pages.length) return 0;
-    const focused = document.activeElement?.closest?.('.clyde-page-inner');
+  function getCurrentVisiblePageIdx(sheets = getSheets()) {
+    if (!sheets.length) return 0;
+    const focused = getSheetOfPage(document.activeElement?.closest?.('.clyde-page-inner'));
     if (Date.now() < manualRailLockUntil && focused) {
-      const fIdx = pages.indexOf(focused);
+      const fIdx = sheets.indexOf(focused);
       if (fIdx >= 0) return fIdx;
     }
     if (writeViewport.scrollTop + writeViewport.clientHeight >= writeViewport.scrollHeight - 24) {
-      return pages.length - 1;
+      return sheets.length - 1;
     }
     const vpRect = writeViewport.getBoundingClientRect();
     let bestIdx = 0;
     let bestOverlap = -1;
-    pages.forEach((p, idx) => {
-      const r = p.parentElement.getBoundingClientRect();
+    sheets.forEach((sheet, idx) => {
+      const r = sheet.getBoundingClientRect();
       const overlap = Math.max(0, Math.min(r.bottom, vpRect.bottom) - Math.max(r.top, vpRect.top));
       if (overlap > bestOverlap) {
         bestOverlap = overlap;
@@ -1127,17 +1219,18 @@
 
   writeViewport.addEventListener('scroll', () => {
     if (Date.now() < manualRailLockUntil) return;
-    const pages = getPages();
-    setActivePageRailIdx(getCurrentVisiblePageIdx(pages), pages.length);
+    const sheets = getSheets();
+    setActivePageRailIdx(getCurrentVisiblePageIdx(sheets), sheets.length);
   });
 
   writeEditor.addEventListener('focusin', (e) => {
     const p = e.target.closest('.clyde-page-inner');
     if (p) {
+      ensureParagraphSeparator();
       lastFocusedPage = p;
-      const pages = getPages();
-      const idx = pages.indexOf(p);
-      if (idx >= 0) setActivePageRailIdx(idx, pages.length);
+      const sheets = getSheets();
+      const idx = sheets.indexOf(getSheetOfPage(p));
+      if (idx >= 0) setActivePageRailIdx(idx, sheets.length);
     }
   });
 
@@ -1148,13 +1241,13 @@
     if (idx < pages.length - 1) {
       const next = pages[idx + 1];
       lastFocusedPage = next;
-      next.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      getSheetOfPage(next)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       placeCaretAtStart(next);
       renderPageRail();
       return;
     }
     const sheet = createPageEl('<p><br></p>');
-    curPage.parentElement.after(sheet);
+    getSheetOfPage(curPage)?.after(sheet);
     const newInner = sheet.querySelector('.clyde-page-inner');
     lastFocusedPage = newInner;
     sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1197,10 +1290,11 @@
     const cRect = getSafeCaretRect(range);
     if (!cRect || cRect.height === 0) return isCaretAtPageEdge(page, isTop);
 
+    const edgeEl = (isTop ? page.firstElementChild : page.lastElementChild) || page;
     const edgeRange = document.createRange();
-    edgeRange.selectNodeContents(page);
+    edgeRange.selectNodeContents(edgeEl);
     edgeRange.collapse(isTop);
-    const eRect = getSafeCaretRect(edgeRange);
+    const eRect = getSafeCaretRect(edgeRange) || edgeEl.getBoundingClientRect();
     if (!eRect || eRect.height === 0) return isCaretAtPageEdge(page, isTop);
     return isTop ? (cRect.top <= eRect.top + 8) : (cRect.bottom >= eRect.bottom - 8);
   }
@@ -1219,13 +1313,13 @@
         const sel = window.getSelection();
         sel.removeAllRanges();
         sel.addRange(r);
-        targetPage.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        getSheetOfPage(targetPage)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         return;
       }
     }
     if (fromTop) placeCaretAtStart(targetPage);
     else placeCaretAtEnd(targetPage);
-    targetPage.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    getSheetOfPage(targetPage)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function moveSlashSelection(delta) {
@@ -1248,6 +1342,39 @@
           itemsEls[slashActiveIdx].click();
           return;
         }
+      }
+    }
+
+    // 1b. Code Block Editing UX (Enter = newline, Shift+Enter = exit block, Tab = 2 spaces)
+    const inCodePre = e.target.closest?.('.clyde-code-pre');
+    if (inCodePre) {
+      if (e.key === 'Enter' && e.shiftKey) {
+        e.preventDefault();
+        const wrap = inCodePre.closest('.clyde-code-wrap') || inCodePre;
+        let next = wrap.nextElementSibling;
+        if (!next || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(next.tagName)) {
+          next = document.createElement('p');
+          next.innerHTML = '<br>';
+          wrap.after(next);
+        }
+        placeCaretAtStart(next);
+        writeEditor.dispatchEvent(new Event('input'));
+        return;
+      }
+      if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        document.execCommand('insertText', false, '\n');
+        highlightCodeBlock(inCodePre);
+        writeEditor.dispatchEvent(new Event('input'));
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        document.execCommand('insertText', false, '  ');
+        highlightCodeBlock(inCodePre);
+        pushHistorySnapshot(true);
+        writeEditor.dispatchEvent(new Event('input'));
+        return;
       }
     }
 
@@ -1296,7 +1423,7 @@
         const prev = pages[idx - 1];
         lastFocusedPage = prev;
         placeCaretAtEnd(prev);
-        prev.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        getSheetOfPage(prev)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         return;
       }
       if (e.key === 'ArrowRight' && idx < pages.length - 1 && isCaretAtPageEdge(page, false)) {
@@ -1304,7 +1431,7 @@
         const next = pages[idx + 1];
         lastFocusedPage = next;
         placeCaretAtStart(next);
-        next.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        getSheetOfPage(next)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         return;
       }
       if (e.key === 'ArrowUp' && idx > 0 && isCaretOnVisualEdgeLine(page, true)) {
@@ -1349,10 +1476,19 @@
       if (idx > 0 && !page.textContent.trim() && !page.querySelector('img,table,hr,pre,details')) {
         e.preventDefault();
         const prev = pages[idx - 1];
-        page.parentElement.remove();
+        const curSheet = getSheetOfPage(page);
+        const sameSheet = curSheet && curSheet === getSheetOfPage(prev);
+        if (!sameSheet && curSheet) {
+          const inners = [...curSheet.querySelectorAll('.clyde-page-inner')];
+          if (inners.every(p => !p.textContent.trim() && !p.querySelector('img,table,hr,pre,details'))) {
+            curSheet.remove();
+          }
+        } else if (!page.children.length) {
+          page.innerHTML = '<p><br></p>';
+        }
         lastFocusedPage = prev;
         placeCaretAtEnd(prev);
-        prev.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        getSheetOfPage(prev)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         renderPageRail();
         writeEditor.dispatchEvent(new Event('input'));
       } else if (idx > 0 && isCaretAtPageEdge(page, true)) {
@@ -1361,6 +1497,7 @@
         const firstBlock = page.firstElementChild;
         if (firstBlock && prev.scrollHeight + 24 <= prev.clientHeight) {
           prev.appendChild(firstBlock);
+          if (!page.children.length) page.innerHTML = '<p><br></p>';
           lastFocusedPage = prev;
           placeCaretAtStart(firstBlock);
           paginatePages();
@@ -1368,7 +1505,7 @@
         } else {
           lastFocusedPage = prev;
           placeCaretAtEnd(prev);
-          prev.parentElement.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          getSheetOfPage(prev)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
       }
     }
@@ -1517,16 +1654,21 @@
 
   function openWrite(item) {
     writeTitle.value = item.title;
-    const cfg = item.pageConfig || { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22, lineHeight: '1.5', paraSpacing: '0.6em' };
-    currentLineHeight = cfg.lineHeight || '1.5';
-    currentParaSpacing = cfg.paraSpacing || '0.6em';
+    const cfg = { ...DEFAULT_PAGE_CFG, ...(item.pageConfig || {}) };
+    cfg.lineHeight = cfg.lineHeight || '1.15';
+    cfg.paraSpacing = normalizeParaSpacing(cfg.paraSpacing);
+    currentLineHeight = cfg.lineHeight;
+    currentParaSpacing = cfg.paraSpacing;
     document.getElementById('lineHeightSelect').value = currentLineHeight;
     document.getElementById('paraSpacingSelect').value = currentParaSpacing;
-    setWriteHtml(item.content || '<p><br></p>');
+    const layoutSel = document.getElementById('pageLayoutSelect');
+    if (layoutSel) layoutSel.value = cfg.orient || 'portrait';
+    setWriteHtml(item.content || '<p><br></p>', cfg);
     resetHistory(getWriteHtml());
     applyPageConfig(cfg);
     updateWriteMetrics();
     switchView('write');
+    ensureParagraphSeparator();
   }
 
   function syncSidebarTitle(id, title) {
@@ -1545,12 +1687,22 @@
     scheduleSave(() => { writeSavePill.textContent = 'Enregistré'; });
   });
 
-  // Paste handler: supports pasted screenshots/images AND sanitized HTML
+  // Paste handler: supports pasted screenshots/images, plain text inside code blocks, AND sanitized HTML
   writeEditor.addEventListener('paste', (e) => {
     const imgItem = [...(e.clipboardData?.items || [])].find(it => it.type.startsWith('image/'));
     if (imgItem) {
       e.preventDefault();
       insertImageIntoTarget(imgItem.getAsFile(), 'write');
+      return;
+    }
+    const inCodePre = e.target.closest?.('.clyde-code-pre, pre:not(.clyde-ascii)');
+    if (inCodePre) {
+      e.preventDefault();
+      const plain = (e.clipboardData?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+      document.execCommand('insertText', false, plain);
+      highlightCodeBlock(inCodePre);
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
       return;
     }
     const html = e.clipboardData?.getData('text/html');
@@ -1596,6 +1748,19 @@
       const idx = parseInt(e.target.getAttribute('data-hidx'), 10);
       const headings = writeEditor.querySelectorAll('h1, h2, h3');
       if (headings[idx]) headings[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    if (e.target.classList.contains('clyde-code-copy')) {
+      const wrap = e.target.closest('.clyde-code-wrap');
+      const pre = wrap?.querySelector('.clyde-code-pre');
+      if (pre) {
+        navigator.clipboard?.writeText(extractCodeText(pre)).catch(() => {});
+        const prevTxt = e.target.textContent;
+        e.target.textContent = 'Copié ✓';
+        playSound('script');
+        setTimeout(() => { e.target.textContent = prevTxt; }, 1200);
+      }
       return;
     }
 
@@ -1785,6 +1950,284 @@
     writeEditor.dispatchEvent(new Event('input'));
   }
 
+  // --- Syntax-Highlighted Code Block Engine (Low-RAM Single-Pass Scanner) ---
+  const CODE_KWS = {
+    js: new Set(['const','let','var','function','return','if','else','for','while','do','switch','case','break','continue','default','class','extends','new','import','from','export','async','await','try','catch','finally','throw','typeof','instanceof','in','of','yield','this','super']),
+    py: new Set(['def','class','return','if','elif','else','for','while','break','continue','pass','import','from','as','with','try','except','finally','raise','yield','lambda','async','await','in','is','not','and','or','global','nonlocal','del','self']),
+    cs: new Set(['using','namespace','class','struct','interface','enum','record','public','private','protected','internal','static','readonly','const','void','var','int','string','bool','double','float','decimal','long','async','await','return','if','else','for','foreach','while','switch','case','break','new','try','catch','finally','throw','this','base','override','virtual']),
+    sql: new Set(['select','from','where','insert','into','values','update','set','delete','create','table','alter','drop','join','inner','left','right','on','group','by','order','having','limit','as','and','or','not','in','is','like','distinct','count','sum','avg']),
+    bash: new Set(['if','then','else','elif','fi','for','in','do','done','while','case','esac','function','return','export','local','echo','exit','cd','ls','grep','git','npm','dotnet','python','sudo'])
+  };
+  const CODE_TYPES = new Set(['Array','Object','String','Number','Boolean','Promise','Map','Set','Math','Console','Task','List','Dictionary','DateTime','JsonDocument','Exception','Window','Document','Element','HTMLElement']);
+  const CODE_LITS = new Set(['true','false','null','undefined','NaN','Infinity','None','True','False']);
+
+  function detectCodeLang(code) {
+    const s = String(code || '');
+    if (/^\s*[{[]/.test(s) && /"\w+"\s*:/.test(s)) return 'json';
+    if (/<\/?[a-zA-Z][\w:-]*[\s>]/.test(s) && /<\/[a-zA-Z]|\/>/.test(s)) return 'html';
+    if (/(?:^|\n)\s*(?:def\s+\w+|elif\s+|from\s+\w+\s+import\s+|print\s*\()/.test(s)) return 'py';
+    if (/\b(?:namespace|using\s+System|public\s+(?:class|static|async)|Console\.Write|var\s+\w+\s*=)/.test(s) && !/const\s+\w+\s*=/.test(s)) return 'cs';
+    if (/\b(?:SELECT|INSERT\s+INTO|UPDATE|CREATE\s+TABLE|WHERE|INNER\s+JOIN|ORDER\s+BY)\b/i.test(s)) return 'sql';
+    if (/(?:^|\n)\s*[.#@]?[\w-]+\s*\{[^}]*:[^}]*\}/.test(s)) return 'css';
+    if (/(?:^|\n)\s*(?:#!\/bin|echo\s+|Write-Host|\$[A-Za-z_]\w*\s*=|git\s+|dotnet\s+)/.test(s)) return 'bash';
+    return 'js';
+  }
+
+  function tokenizeCodeHtml(raw, lang = 'auto') {
+    const clean = String(raw || '').replace(/\r\n?/g, '\n');
+    const eff = (!lang || lang === 'auto') ? detectCodeLang(clean) : lang;
+    let html = '';
+
+    if (eff === 'html') {
+      const rx = /(<!--[\s\S]*?-->)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(<\/?[A-Za-z][\w:-]*|\/>|>)|([ \t]+)([A-Za-z_:][\w:.-]*)(\s*=)/g;
+      let last = 0, m;
+      while ((m = rx.exec(clean)) !== null) {
+        if (m.index > last) html += escapeHtml(clean.slice(last, m.index));
+        if (m[1]) html += `<span class="tok-cm">${escapeHtml(m[1])}</span>`;
+        else if (m[2]) html += `<span class="tok-str">${escapeHtml(m[2])}</span>`;
+        else if (m[3]) html += `<span class="tok-tag">${escapeHtml(m[3])}</span>`;
+        else if (m[5]) html += `${escapeHtml(m[4])}<span class="tok-attr">${escapeHtml(m[5])}</span><span class="tok-op">${escapeHtml(m[6])}</span>`;
+        last = rx.lastIndex;
+      }
+      if (last < clean.length) html += escapeHtml(clean.slice(last));
+    } else if (eff === 'css') {
+      const rx = /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(#[0-9a-fA-F]{3,8}\b|\b\d+(?:\.\d+)?(?:px|pt|em|rem|mm|vh|vw|%|deg|s|ms)?\b)|(@[a-zA-Z-]+|!important)|([a-zA-Z-]+(?=\s*:))|([.#][a-zA-Z_-][\w-]*)/g;
+      let last = 0, m;
+      while ((m = rx.exec(clean)) !== null) {
+        if (m.index > last) html += escapeHtml(clean.slice(last, m.index));
+        if (m[1]) html += `<span class="tok-cm">${escapeHtml(m[1])}</span>`;
+        else if (m[2]) html += `<span class="tok-str">${escapeHtml(m[2])}</span>`;
+        else if (m[3]) html += `<span class="tok-num">${escapeHtml(m[3])}</span>`;
+        else if (m[4]) html += `<span class="tok-kw">${escapeHtml(m[4])}</span>`;
+        else if (m[5]) html += `<span class="tok-prop">${escapeHtml(m[5])}</span>`;
+        else if (m[6]) html += `<span class="tok-tag">${escapeHtml(m[6])}</span>`;
+        last = rx.lastIndex;
+      }
+      if (last < clean.length) html += escapeHtml(clean.slice(last));
+    } else {
+      const rx = /(\/\*[\s\S]*?\*\/)|(\/\/[^\n]*|--[^\n]*|#[^\n]*)|(`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(@[A-Za-z_]\w*|\$[A-Za-z_]\w*)|(\b(?:0x[\da-fA-F_]+|0b[01_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?[fFdDlLmM]?)\b)|(\b[A-Za-z_$][\w$]*\b)([ \t]*\()?|([=+\-*/<>!&|^~?:%]+)/g;
+      const kws = CODE_KWS[eff] || CODE_KWS.js;
+      let last = 0, m;
+      while ((m = rx.exec(clean)) !== null) {
+        if (m.index > last) html += escapeHtml(clean.slice(last, m.index));
+        if (m[1]) html += `<span class="tok-cm">${escapeHtml(m[1])}</span>`;
+        else if (m[2]) {
+          const isHashCm = m[2].startsWith('#');
+          if (!isHashCm || eff === 'py' || eff === 'bash') html += `<span class="tok-cm">${escapeHtml(m[2])}</span>`;
+          else if (eff === 'cs') html += `<span class="tok-kw">${escapeHtml(m[2])}</span>`;
+          else html += escapeHtml(m[2]);
+        } else if (m[3]) {
+          if (eff === 'json' && /^\s*:/.test(clean.slice(rx.lastIndex))) html += `<span class="tok-prop">${escapeHtml(m[3])}</span>`;
+          else html += `<span class="tok-str">${escapeHtml(m[3])}</span>`;
+        } else if (m[4]) html += `<span class="tok-var">${escapeHtml(m[4])}</span>`;
+        else if (m[5]) html += `<span class="tok-num">${escapeHtml(m[5])}</span>`;
+        else if (m[6]) {
+          const w = m[6];
+          const wLow = eff === 'sql' ? w.toLowerCase() : w;
+          const tailParen = m[7] ? escapeHtml(m[7]) : '';
+          if (kws.has(wLow)) html += `<span class="tok-kw">${escapeHtml(w)}</span>${tailParen}`;
+          else if (CODE_LITS.has(w)) html += `<span class="tok-num">${escapeHtml(w)}</span>${tailParen}`;
+          else if (CODE_TYPES.has(w) || /^[A-Z][A-Za-z0-9_]{1,}$/.test(w)) html += `<span class="tok-type">${escapeHtml(w)}</span>${tailParen}`;
+          else if (m[7]) html += `<span class="tok-fn">${escapeHtml(w)}</span>${tailParen}`;
+          else html += `${escapeHtml(w)}${tailParen}`;
+        } else if (m[8]) html += `<span class="tok-op">${escapeHtml(m[8])}</span>`;
+        last = rx.lastIndex;
+      }
+      if (last < clean.length) html += escapeHtml(clean.slice(last));
+    }
+
+    if (clean.length === 0 || clean.endsWith('\n')) html += '<br class="clyde-code-eol">';
+    return html;
+  }
+
+  function extractCodeText(preEl) {
+    if (!preEl) return '';
+    let out = '';
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) { out += node.nodeValue; return; }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.tagName === 'BR') {
+        if (!node.classList.contains('clyde-code-eol')) out += '\n';
+        return;
+      }
+      const isLineBox = node !== preEl && (node.tagName === 'DIV' || node.tagName === 'P');
+      if (isLineBox && out.length > 0 && !out.endsWith('\n')) out += '\n';
+      for (const ch of node.childNodes) walk(ch);
+    };
+    walk(preEl);
+    return out.replace(/\u200B/g, '');
+  }
+
+  function measureCodeCaret(preEl) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !preEl.contains(sel.anchorNode)) return null;
+    const range = sel.getRangeAt(0);
+    let count = 0;
+    let found = false;
+    const countNodeChars = (n) => {
+      if (n.nodeType === Node.TEXT_NODE) count += n.nodeValue.length;
+      else if (n.nodeType === Node.ELEMENT_NODE) {
+        if (n.tagName === 'BR') { if (!n.classList.contains('clyde-code-eol')) count += 1; }
+        else for (const ch of n.childNodes) countNodeChars(ch);
+      }
+    };
+    const walk = (node) => {
+      if (found) return;
+      if (node === range.startContainer) {
+        if (node.nodeType === Node.TEXT_NODE) {
+          count += range.startOffset;
+          found = true;
+          return;
+        }
+        const limit = Math.min(range.startOffset, node.childNodes.length);
+        for (let i = 0; i < limit; i++) countNodeChars(node.childNodes[i]);
+        found = true;
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) count += node.nodeValue.length;
+      else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === 'BR') { if (!node.classList.contains('clyde-code-eol')) count += 1; }
+        else for (const ch of node.childNodes) { walk(ch); if (found) return; }
+      }
+    };
+    walk(preEl);
+    return found ? count : null;
+  }
+
+  function restoreCodeCaret(preEl, targetOffset) {
+    if (targetOffset === null || targetOffset === undefined) return;
+    let rem = targetOffset;
+    const sel = window.getSelection();
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const len = node.nodeValue.length;
+        if (rem <= len) {
+          const r = document.createRange();
+          r.setStart(node, Math.max(0, rem));
+          r.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(r);
+          return true;
+        }
+        rem -= len;
+        return false;
+      }
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === 'BR' && !node.classList.contains('clyde-code-eol')) {
+          if (rem === 0) {
+            const r = document.createRange();
+            r.setStartBefore(node);
+            r.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(r);
+            return true;
+          }
+          rem -= 1;
+          return false;
+        }
+        for (const ch of node.childNodes) {
+          if (walk(ch)) return true;
+        }
+      }
+      return false;
+    };
+    if (!walk(preEl)) {
+      const r = document.createRange();
+      const eol = preEl.querySelector('.clyde-code-eol');
+      if (eol) r.setStartBefore(eol);
+      else { r.selectNodeContents(preEl); r.collapse(false); }
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+  }
+
+  function highlightCodeBlock(preEl) {
+    if (!preEl || !preEl.classList.contains('clyde-code-pre')) return;
+    const wrap = preEl.closest('.clyde-code-wrap');
+    const lang = wrap?.dataset?.lang || 'auto';
+    const raw = extractCodeText(preEl);
+    const caret = measureCodeCaret(preEl);
+    const nextHtml = tokenizeCodeHtml(raw, lang);
+    if (preEl.innerHTML !== nextHtml) {
+      preEl.innerHTML = nextHtml;
+      if (caret !== null) restoreCodeCaret(preEl, caret);
+    }
+  }
+
+  function hydrateCodeBlocks() {
+    writeEditor.querySelectorAll('.clyde-code-wrap').forEach(wrap => {
+      const lang = wrap.dataset.lang || 'auto';
+      const sel = wrap.querySelector('.clyde-code-lang');
+      if (sel) {
+        sel.value = lang;
+        [...sel.options].forEach(o => { o.selected = (o.value === lang); });
+      }
+      const pre = wrap.querySelector('.clyde-code-pre');
+      if (pre) {
+        pre.contentEditable = 'true';
+        pre.spellcheck = false;
+        highlightCodeBlock(pre);
+      }
+    });
+  }
+
+  function insertCodeBlock(initialLang = 'auto') {
+    focusWriteEditor();
+    const sel = window.getSelection();
+    const curPre = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('.clyde-code-pre');
+    if (curPre) return;
+
+    let sample = '';
+    if (sel && !sel.isCollapsed) {
+      sample = sel.toString().replace(/\r\n?/g, '\n');
+      sel.getRangeAt(0).deleteContents();
+    } else {
+      sample = 'function hello(name) {\n  return `Bonjour ${name}`;\n}';
+    }
+    const langs = [['auto','Auto'],['js','JS / TS'],['py','Python'],['cs','C# / Java'],['html','HTML'],['css','CSS'],['sql','SQL'],['bash','Bash / PS'],['json','JSON']];
+    const opts = langs.map(([v, l]) => `<option value="${v}"${v === initialLang ? ' selected' : ''}>${l}</option>`).join('');
+    const html = `<div class="clyde-code-wrap" data-lang="${initialLang}"><div class="clyde-code-head" contenteditable="false"><select class="clyde-code-lang" title="Langage">${opts}</select><button type="button" class="clyde-code-copy">Copier</button></div><pre class="clyde-code-pre" contenteditable="true" spellcheck="false">${tokenizeCodeHtml(sample, initialLang)}</pre></div><p><br></p>`;
+
+    const blk = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('h1,h2,h3,p,blockquote');
+    if (blk && writeEditor.contains(blk) && !blk.textContent.trim()) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      const frag = document.createDocumentFragment();
+      const wrapEl = tmp.firstElementChild;
+      while (tmp.firstChild) frag.appendChild(tmp.firstChild);
+      blk.replaceWith(frag);
+      const pre = wrapEl?.querySelector('.clyde-code-pre');
+      if (pre) { pre.focus(); restoreCodeCaret(pre, sample.length); }
+    } else {
+      document.execCommand('insertHTML', false, html);
+      const wraps = writeEditor.querySelectorAll('.clyde-code-wrap');
+      const lastPre = wraps[wraps.length - 1]?.querySelector('.clyde-code-pre');
+      if (lastPre) { lastPre.focus(); restoreCodeCaret(lastPre, sample.length); }
+    }
+    hydrateCodeBlocks();
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+  }
+
+  writeEditor.addEventListener('change', (e) => {
+    const langSel = e.target.closest?.('.clyde-code-lang');
+    if (langSel) {
+      const wrap = langSel.closest('.clyde-code-wrap');
+      if (wrap) {
+        wrap.dataset.lang = langSel.value;
+        [...langSel.options].forEach(o => { o.selected = (o.value === langSel.value); });
+        const pre = wrap.querySelector('.clyde-code-pre');
+        if (pre) {
+          highlightCodeBlock(pre);
+          pre.focus();
+        }
+        pushHistorySnapshot(true);
+        writeEditor.dispatchEvent(new Event('input'));
+      }
+    }
+  });
+
   function insertFormulaBox() {
     focusWriteEditor();
     document.execCommand('insertHTML', false, '<div class="clyde-formula-box">E = mc<sup>2</sup></div><p><br></p>');
@@ -1808,6 +2251,7 @@
     { label: 'Étiquette Définition', hint: '🏷 Survol', kw: 'definition survol glossaire etiquette notion', run: insertDefinitionBlock },
     { label: 'Étiquette colorée', hint: '◈ Tag', kw: 'etiquette tag badge label pill', run: insertInlineTag },
     { label: 'Saut de page', hint: '📄 Page', kw: 'saut page break nouvelle', run: insertPageBreak },
+    { label: 'Paysage divisé par 2', hint: '▥ ÷2', kw: 'paysage landscape divise deux moitie', run: () => setQuickOrient('landscape-split') },
     { label: '2 Colonnes', hint: '▥ Layout', kw: 'colonnes layout grid split', run: insertTwoColumns },
     { label: 'Sommaire auto', hint: 'TOC', kw: 'sommaire table matieres toc', run: insertTableOfContents },
     { label: 'Encadré Formule', hint: '∑ Math', kw: 'formule equation math science', run: insertFormulaBox },
@@ -1818,7 +2262,7 @@
     { label: 'Titre ASCII', hint: '███', kw: 'ascii art banner', run: () => openAsciiModal() },
     { label: 'Tableau', hint: '2×2', kw: 'tableau table', run: () => document.getElementById('btnWriteTable').click() },
     { label: 'Insérer une image', hint: '🖼', kw: 'image photo', run: () => triggerImagePicker('write') },
-    { label: 'Bloc de code', hint: 'Code', kw: 'code pre', run: () => document.execCommand('formatBlock', false, '<PRE>') },
+    { label: 'Bloc de code', hint: '</>', kw: 'code pre syntaxe programme', run: () => insertCodeBlock() },
     { label: 'Date du jour', hint: 'Aujourd’hui', kw: 'date jour', run: () => document.execCommand('insertText', false, new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) },
     { label: 'Séparateur', hint: '—', kw: 'separateur ligne hr', run: () => document.execCommand('insertHorizontalRule', false, null) }
   ];
@@ -1829,6 +2273,7 @@
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
     if (node.nodeType !== Node.TEXT_NODE) { slashMenu.classList.remove('open'); return; }
+    if (node.parentElement?.closest('pre, code, .clyde-code-pre')) { slashMenu.classList.remove('open'); return; }
     const before = node.textContent.slice(0, range.startOffset);
     const match = before.match(/(?:^|\s)\/([a-zA-Z0-9éèêà]*)$/);
     if (match) {
@@ -1862,6 +2307,10 @@
   }
 
   writeEditor.addEventListener('input', (e) => {
+    const sel = window.getSelection();
+    const anchorEl = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+    const codePre = e.target.closest?.('.clyde-code-pre') || anchorEl?.closest?.('.clyde-code-pre');
+    if (codePre) highlightCodeBlock(codePre);
     handleSmartScripts(writeEditor);
     checkSlashTrigger();
     paginatePages();
@@ -1883,7 +2332,7 @@
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
     if (node.nodeType !== Node.TEXT_NODE || !targetEl.contains(node)) return;
-    if (node.parentElement && (node.parentElement.closest('sub') || node.parentElement.closest('sup'))) return;
+    if (node.parentElement && node.parentElement.closest('sub, sup, pre, code, .clyde-code-pre')) return;
 
     const before = node.textContent.slice(0, range.startOffset);
     const braced = before.match(/([_^])\{([^}]+)\}$/);
@@ -1961,6 +2410,10 @@
   });
   document.getElementById('blockSelect').addEventListener('change', (e) => {
     focusWriteEditor();
+    if (e.target.value === 'PRE') {
+      insertCodeBlock();
+      return;
+    }
     document.execCommand('formatBlock', false, `<${e.target.value}>`);
   });
   document.getElementById('btnWriteChecklist').addEventListener('click', insertChecklistRow);
@@ -1969,6 +2422,7 @@
   document.getElementById('btnWriteTag').addEventListener('click', insertInlineTag);
   document.getElementById('btnWriteCols').addEventListener('click', insertTwoColumns);
   document.getElementById('btnWriteCallout').addEventListener('click', insertCalloutBlock);
+  document.getElementById('btnWriteCode')?.addEventListener('click', () => insertCodeBlock());
   document.getElementById('btnWriteImage').addEventListener('click', () => triggerImagePicker('write'));
   document.getElementById('btnWriteHr').addEventListener('click', () => { focusWriteEditor(); document.execCommand('insertHorizontalRule', false, null); });
   document.getElementById('btnWriteTable').addEventListener('click', () => {
@@ -1994,8 +2448,15 @@
     const walk = (node) => {
       if (node.nodeType === Node.TEXT_NODE) return node.textContent;
       if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      if (node.classList?.contains('clyde-code-wrap')) {
+        const lang = node.dataset.lang && node.dataset.lang !== 'auto' ? node.dataset.lang : '';
+        const pre = node.querySelector('.clyde-code-pre');
+        return `\n\`\`\`${lang}\n${extractCodeText(pre).replace(/\n$/, '')}\n\`\`\`\n\n`;
+      }
+      if (node.classList?.contains('clyde-code-head')) return '';
       const inner = [...node.childNodes].map(walk).join('');
       const tag = node.tagName;
+      if (tag === 'PRE') return `\n\`\`\`\n${extractCodeText(node).replace(/\n$/, '')}\n\`\`\`\n\n`;
       if (tag === 'H1') return `# ${inner}\n\n`;
       if (tag === 'H2') return `## ${inner}\n\n`;
       if (tag === 'H3') return `### ${inner}\n\n`;
@@ -2025,7 +2486,8 @@
 
   document.getElementById('expDocx').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    postNative({ action: 'exportDocx', name: writeTitle.value, html: getWriteHtml() });
+    const pg = getCurrentPageConfig();
+    postNative({ action: 'exportDocx', name: writeTitle.value, html: getWriteHtml(), orientation: pg.orient });
   });
   document.getElementById('expClyde').addEventListener('click', () => {
     exportPopover.classList.remove('open');
@@ -2033,7 +2495,8 @@
   });
   document.getElementById('expHtml').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    const standalone = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(writeTitle.value)}</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;line-height:1.7;color:#1c1c1a;padding:0 20px}sub,sup{font-size:.74em}</style></head><body>${getWriteHtml()}</body></html>`;
+    const codeCss = `.clyde-code-wrap{margin:10px 0;border-radius:10px;overflow:hidden;background:#141418;border:1px solid #2e2e36}.clyde-code-head{display:flex;justify-content:space-between;padding:5px 10px;background:#1d1d24;color:#a7a4b5;font-size:11px}.clyde-code-head button{display:none}.clyde-code-head select{background:transparent;border:none;color:inherit}.clyde-code-pre{margin:0;padding:10px 14px;color:#e8e6f0;font-family:Consolas,monospace;font-size:9pt;line-height:1.45;overflow-x:auto}.tok-kw{color:#c084fc}.tok-str{color:#86efac}.tok-num{color:#fb923c}.tok-fn{color:#60a5fa}.tok-type{color:#facc15}.tok-tag{color:#f472b6}.tok-attr{color:#7dd3fc}.tok-prop{color:#38bdf8}.tok-var{color:#fca5a5}.tok-cm{color:#71717a;font-style:italic}.tok-op{color:#a1a1aa}`;
+    const standalone = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(writeTitle.value)}</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;line-height:1.35;color:#1c1c1a;padding:0 20px}sub,sup{font-size:.74em}${codeCss}</style></head><body>${getWriteHtml()}</body></html>`;
     postNative({ action: 'saveFile', name: writeTitle.value, content: standalone, ext: '.html' });
   });
   document.getElementById('expMd').addEventListener('click', () => {
@@ -2107,8 +2570,7 @@
     currentLineHeight = e.target.value;
     const item = items.find(i => i.id === activeId);
     if (item) {
-      if (!item.pageConfig) item.pageConfig = { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22 };
-      item.pageConfig.lineHeight = currentLineHeight;
+      item.pageConfig = { ...getCurrentPageConfig(), lineHeight: currentLineHeight };
       scheduleSave();
     }
     const sel = window.getSelection();
@@ -2126,8 +2588,7 @@
     currentParaSpacing = e.target.value;
     const item = items.find(i => i.id === activeId);
     if (item) {
-      if (!item.pageConfig) item.pageConfig = { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22 };
-      item.pageConfig.paraSpacing = currentParaSpacing;
+      item.pageConfig = { ...getCurrentPageConfig(), paraSpacing: currentParaSpacing };
       scheduleSave();
     }
     getPages().forEach(p => p.style.setProperty('--para-gap', currentParaSpacing));
@@ -2209,13 +2670,44 @@
     }
   });
 
-  // --- Page Setup (Format, Orientation, 4 Custom mm Margins) ---
+  // --- Page Setup (Format, Orientation, Landscape Split 2, 4 Custom mm Margins) ---
   const pageSetupModal = document.getElementById('pageSetupModal');
   function applyPageConfig(cfg) {
-    const c = cfg || { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22 };
-    getPages().forEach(p => stylePageEl(p, c));
-    paginatePages();
+    const c = getCurrentPageConfig(cfg);
+    const wantsSplit = c.orient === 'landscape-split';
+    const hasSplit = !!writeEditor.querySelector('.clyde-split-divider');
+    const layoutSel = document.getElementById('pageLayoutSelect');
+    if (layoutSel) layoutSel.value = c.orient || 'portrait';
+    const lhSel = document.getElementById('lineHeightSelect');
+    if (lhSel) lhSel.value = c.lineHeight || '1.15';
+    const psSel = document.getElementById('paraSpacingSelect');
+    if (psSel) psSel.value = c.paraSpacing || '0pt';
+
+    if (wantsSplit !== hasSplit) {
+      const wasFocused = writeEditor.contains(document.activeElement);
+      const pos = wasFocused ? getCaretPosInfo() : null;
+      const html = getWriteHtml();
+      setWriteHtml(html, c);
+      if (pos) restoreCaretPosInfo(pos);
+    } else {
+      getPages().forEach(p => stylePageEl(p, c));
+      paginatePages();
+    }
+    renderPageRail();
   }
+  function setQuickOrient(orient) {
+    const cfg = getCurrentPageConfig({ orient });
+    const item = items.find(i => i.id === activeId);
+    if (item) {
+      item.pageConfig = cfg;
+      item.content = getWriteHtml();
+      scheduleSave();
+    }
+    applyPageConfig(cfg);
+    const label = orient === 'landscape-split' ? 'Paysage (divisé par 2)' : orient === 'landscape' ? 'Paysage' : 'Portrait';
+    showToast(`Mise en page : ${label}`);
+  }
+  document.getElementById('pageLayoutSelect')?.addEventListener('change', (e) => setQuickOrient(e.target.value));
   document.querySelectorAll('[data-mpreset]').forEach(btn => {
     btn.addEventListener('click', () => {
       const v = btn.dataset.mpreset;
@@ -2226,8 +2718,7 @@
     });
   });
   document.getElementById('btnPageSetup').addEventListener('click', () => {
-    const item = items.find(i => i.id === activeId);
-    const c = item?.pageConfig || { fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22 };
+    const c = getCurrentPageConfig();
     document.getElementById('pgFormat').value = c.fmt || 'a4';
     document.getElementById('pgOrient').value = c.orient || 'portrait';
     document.getElementById('pgMTop').value = c.mTop ?? 20;
@@ -2239,19 +2730,20 @@
   document.getElementById('btnPageCancel').addEventListener('click', () => pageSetupModal.classList.remove('open'));
   document.getElementById('btnPageApply').addEventListener('click', () => {
     const clampM = (id) => Math.min(60, Math.max(5, parseInt(document.getElementById(id).value, 10) || 20));
-    const cfg = {
+    const cfg = getCurrentPageConfig({
       fmt: document.getElementById('pgFormat').value,
       orient: document.getElementById('pgOrient').value,
       mTop: clampM('pgMTop'),
       mBottom: clampM('pgMBottom'),
       mLeft: clampM('pgMLeft'),
       mRight: clampM('pgMRight')
-    };
+    });
     const item = items.find(i => i.id === activeId);
     if (item) { item.pageConfig = cfg; scheduleSave(); }
     applyPageConfig(cfg);
     pageSetupModal.classList.remove('open');
-    showToast(`Page : ${cfg.fmt.toUpperCase()} • ${cfg.mTop}/${cfg.mLeft} mm`);
+    const oLabel = cfg.orient === 'landscape-split' ? 'Paysage ÷2' : cfg.orient === 'landscape' ? 'Paysage' : 'Portrait';
+    showToast(`Page : ${cfg.fmt.toUpperCase()} · ${oLabel} • ${cfg.mTop}/${cfg.mLeft} mm`);
   });
 
   // --- Built-in Block ASCII Title Generator ---
@@ -2541,6 +3033,7 @@
     const inWrite = document.getElementById('view-write').classList.contains('active');
     const inSheet = document.getElementById('view-sheet').classList.contains('active');
     const inWritePage = !!document.activeElement?.closest?.('#writeEditor');
+    const inCodePre = !!(document.activeElement?.closest?.('.clyde-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-code-pre'));
     const key = e.key.toLowerCase();
 
     if (e.ctrlKey && e.shiftKey && key === 'k' && inWrite && inWritePage) { e.preventDefault(); openLinkModal(); }
@@ -2571,37 +3064,37 @@
     } else if (e.ctrlKey && key === 'y' && inWrite && inWritePage) {
       e.preventDefault();
       performRedo();
-    } else if (e.ctrlKey && e.shiftKey && key === 's' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && e.shiftKey && key === 's' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('strikeThrough'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && e.shiftKey && key === 'l' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && e.shiftKey && key === 'l' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('insertUnorderedList'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'b' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && key === 'b' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('bold'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'i' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && key === 'i' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('italic'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'u' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && key === 'u' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('underline'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'l' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && key === 'l' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('justifyLeft'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'e' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && key === 'e' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('justifyCenter'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'r' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && key === 'r' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('justifyRight'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && key === 'j' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && key === 'j' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('justifyFull'); updateWriteToolbarState(); pushHistorySnapshot(true);
-    } else if (e.ctrlKey && ['1', '2', '3', '0'].includes(e.key) && inWrite && inWritePage) {
+    } else if (e.ctrlKey && ['1', '2', '3', '0'].includes(e.key) && inWrite && inWritePage && !inCodePre) {
       e.preventDefault();
       const tag = e.key === '0' ? '<P>' : `<H${e.key}>`;
       document.execCommand('formatBlock', false, tag);
       updateWriteToolbarState();
       pushHistorySnapshot(true);
-    } else if (e.ctrlKey && (e.key === ']' || e.key === '[') && inWrite && inWritePage) {
+    } else if (e.ctrlKey && (e.key === ']' || e.key === '[') && inWrite && inWritePage && !inCodePre) {
       e.preventDefault();
       const sel = document.getElementById('fontSizeSelect');
       const nextIdx = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + (e.key === ']' ? 1 : -1)));
       sel.selectedIndex = nextIdx;
       applyFontSizePt(sel.value);
-    } else if (e.ctrlKey && e.key === ' ' && inWrite && inWritePage) {
+    } else if (e.ctrlKey && e.key === ' ' && inWrite && inWritePage && !inCodePre) {
       e.preventDefault(); document.execCommand('removeFormat'); updateWriteToolbarState(); pushHistorySnapshot(true);
     } else if (e.ctrlKey && key === 'h' && inWrite) {
       e.preventDefault();
@@ -2615,24 +3108,24 @@
       e.preventDefault();
       const pages = getPages();
       const idx = Math.min(pages.length - 1, pages.indexOf(getActivePage()) + 1);
-      pages[idx]?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      getSheetOfPage(pages[idx])?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       if (pages[idx]) placeCaretAtStart(pages[idx]);
     } else if (e.ctrlKey && e.key === 'PageUp' && inWrite) {
       e.preventDefault();
       const pages = getPages();
       const idx = Math.max(0, pages.indexOf(getActivePage()) - 1);
-      pages[idx]?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      getSheetOfPage(pages[idx])?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       if (pages[idx]) placeCaretAtStart(pages[idx]);
     } else if (e.ctrlKey && e.key === 'Home' && inWrite) {
       e.preventDefault();
       const first = getPages()[0];
-      first?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      getSheetOfPage(first)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       if (first) placeCaretAtStart(first);
     } else if (e.ctrlKey && e.key === 'End' && inWrite) {
       e.preventDefault();
       const pages = getPages();
       const last = pages[pages.length - 1];
-      last?.parentElement.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      getSheetOfPage(last)?.scrollIntoView({ behavior: 'smooth', block: 'end' });
       if (last) placeCaretAtEnd(last);
     } else if (e.ctrlKey && key === 'o') { e.preventDefault(); postNative({ action: 'openFile' }); }
     else if (e.ctrlKey && e.key === ',') { e.preventDefault(); document.execCommand('subscript', false, null); pushHistorySnapshot(true); }
