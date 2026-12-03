@@ -149,6 +149,7 @@
               <option value="landscape">Paysage</option>
               <option value="landscape-split">Paysage ÷2</option>
             </select>
+            <button class="pill-btn tactile on" id="btnSplitDistinct" style="display:none" title="Basculer séparation distincte entre les 2 demi-pages"><svg class="icon" viewBox="0 0 24 24"><rect x="2" y="4" width="8.5" height="16" rx="1.8"></rect><rect x="13.5" y="4" width="8.5" height="16" rx="1.8"></rect></svg> Séparées</button>
             <button class="pill-btn tactile" id="btnPageSetup" title="Configuration de page (Marges, Orientation, Format)"><svg class="icon" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg> Page</button>
             <button class="pill-btn tactile" id="btnWriteTheme" title="Papier clair / sombre"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg> Papier</button>
             <button class="pill-btn tactile" id="btnWriteLock" title="Chiffrer en AES-256 (.clydelock)"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> Chiffrer</button>
@@ -165,7 +166,8 @@
             <button class="ctx-item tactile" id="expMd">Markdown (.md)</button>
             <button class="ctx-item tactile" id="expTxt">Texte brut (.txt)</button>
             <div class="ctx-sep"></div>
-            <button class="ctx-item tactile" id="expClyde">Format ClydeWrite (.clyde)</button>
+            <button class="ctx-item tactile" id="expQuickSave" style="font-weight:600">Enregistrer (Ctrl+S)</button>
+            <button class="ctx-item tactile" id="expClyde">Enregistrer sous (.clyde)...</button>
           </div>
         </div>
 
@@ -192,6 +194,7 @@
             <option value="Consolas, monospace">Consolas (Mono)</option>
           </select>
           <select id="fontSizeSelect" class="tb-select" title="Taille (pt)">
+            <option value="7pt">7 pt</option>
             <option value="8pt">8 pt</option>
             <option value="9pt">9 pt</option>
             <option value="10pt">10 pt</option>
@@ -426,7 +429,7 @@
       <div style="font-size:15px;font-weight:600;margin-bottom:10px">Étiquette de définition (au survol)</div>
       <div style="display:flex;flex-direction:column;gap:8px">
         <input type="text" class="spotlight-input" id="defWordInput" placeholder="Mot ou terme (ex: Entropie)" />
-        <textarea class="spotlight-input" id="defTextInput" rows="3" placeholder="Définition affichée quand on survole l'étiquette..."></textarea>
+        <textarea class="spotlight-input" id="defTextInput" rows="5" placeholder="Définition affichée au survol (Entrée pour sauter une ligne)..."></textarea>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
         <button class="pill-btn tactile" id="btnDefCancel">Annuler</button>
@@ -456,6 +459,14 @@
     <button class="tb-btn tactile" data-imgw="60%">60%</button>
     <button class="tb-btn tactile" data-imgw="100%">100%</button>
     <button class="tb-btn tactile" id="btnImgDelete" style="color:#f87171">Suppr.</button>
+  </div>
+
+  <!-- Floating Multi-Selection iOS Wiggle Mover -->
+  <div class="multi-move-bar" id="multiMoveBar">
+    <span class="multi-move-drag" id="multiMoveDrag" draggable="true" title="Glisser-déposer la sélection ailleurs"><svg class="icon" style="width:12px;height:12px" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.4" fill="currentColor" stroke="none"></circle><circle cx="15" cy="6" r="1.4" fill="currentColor" stroke="none"></circle><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"></circle><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"></circle><circle cx="9" cy="18" r="1.4" fill="currentColor" stroke="none"></circle><circle cx="15" cy="18" r="1.4" fill="currentColor" stroke="none"></circle></svg> Déplacer (<span id="multiMoveCount">1</span>)</span>
+    <button class="tb-btn tactile" id="btnMultiUp" title="Monter (Alt+↑)" style="min-width:24px;height:24px;padding:0 5px">↑</button>
+    <button class="tb-btn tactile" id="btnMultiDown" title="Descendre (Alt+↓)" style="min-width:24px;height:24px;padding:0 5px">↓</button>
+    <button class="tb-btn tactile" id="btnMultiClear" title="Annuler la sélection (Échap)" style="min-width:24px;height:24px;padding:0 5px">✕</button>
   </div>
 
   <!-- Spotlight Command Palette (Ctrl+K) -->
@@ -490,6 +501,10 @@
         <label style="display:flex;justify-content:space-between;align-items:center">
           <span>Orientation</span>
           <select id="pgOrient" class="tb-select"><option value="portrait">Portrait</option><option value="landscape">Paysage</option><option value="landscape-split">Paysage (divisé par 2)</option></select>
+        </label>
+        <label id="pgSplitRow" style="display:none;justify-content:space-between;align-items:center">
+          <span>Séparation visuelle (÷2)</span>
+          <select id="pgSplitDistinct" class="tb-select"><option value="distinct">2 pages séparées</option><option value="fold">Feuille pliée (pli central)</option></select>
         </label>
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">

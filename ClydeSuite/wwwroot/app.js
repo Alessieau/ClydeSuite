@@ -45,7 +45,21 @@
         openLockModal('decrypt', msg.path, `Déverrouiller « ${msg.name} »`);
       } else if (msg.action === 'fileSaved') {
         playSound('save');
-        showToast(msg.encrypted ? 'Document chiffré AES-256 enregistré' : 'Fichier exporté');
+        const savedPath = String(msg.path || '');
+        if (savedPath.toLowerCase().endsWith('.clyde') && typeof items !== 'undefined') {
+          const targetItem = (msg.docId ? items.find(i => i.id === msg.docId) : null) || items.find(i => i.id === activeId);
+          if (targetItem) {
+            targetItem.filePath = savedPath;
+            if (typeof saveStore === 'function') saveStore();
+          }
+          const pill = document.getElementById('writeSavePill');
+          if (pill) pill.textContent = 'Enregistré';
+        }
+        const baseName = savedPath ? savedPath.split(/[\\/]/).pop() : '';
+        if (msg.encrypted) showToast('Document chiffré AES-256 enregistré');
+        else if (msg.quick && baseName) showToast(`Enregistré (${baseName})`);
+        else if (baseName) showToast(`Enregistré sous « ${baseName} »`);
+        else showToast('Fichier exporté');
       } else if (msg.action === 'pdfExported') {
         playSound(msg.success ? 'save' : 'error');
         showToast(msg.success ? 'Export PDF réussi' : 'Échec de l’export PDF');
@@ -528,7 +542,8 @@
       ? `<p>${escapeHtml(msg.content).replace(/\n/g, '</p><p>')}</p>`
       : sanitizeHtml(msg.content);
 
-    const it = { id: `w_${Date.now()}`, type: 'write', title: msg.name || 'Document importé', updatedAt: Date.now(), pinned: false, content: html };
+    const filePath = (msg.ext === '.clyde' && msg.path) ? msg.path : '';
+    const it = { id: `w_${Date.now()}`, type: 'write', title: msg.name || 'Document importé', updatedAt: Date.now(), pinned: false, content: html, filePath };
     items.unshift(it);
     persistNow();
     openItem(it.id);
@@ -808,6 +823,7 @@
 
     // 2. Inside ClydeWrite editor
     if (e.target.closest('#writeEditor')) {
+      const ctxCodePre = e.target.closest('.clyde-code-pre');
       showContextMenu(e.clientX, e.clientY, [
         { label: 'Couper', kbd: 'Ctrl+X', run: () => document.execCommand('cut') },
         { label: 'Copier', kbd: 'Ctrl+C', run: () => document.execCommand('copy') },
@@ -821,7 +837,7 @@
         { label: 'Insérer checklist', run: () => insertChecklistRow() },
         { label: 'Insérer encadré', run: () => insertCalloutBlock() },
         { label: 'Insérer une image', run: () => triggerImagePicker('write') },
-        { label: 'Tout sélectionner', kbd: 'Ctrl+A', run: () => document.execCommand('selectAll') }
+        { label: 'Tout sélectionner', kbd: 'Ctrl+A', run: () => { if (ctxCodePre) selectCodeBlockAll(ctxCodePre); else document.execCommand('selectAll'); } }
       ]);
       return;
     }
@@ -912,7 +928,7 @@
   let slashActiveIdx = 0;
 
   const DEFAULT_PAGE_CFG = {
-    fmt: 'a4', orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22,
+    fmt: 'a4', orient: 'portrait', splitDistinct: true, mTop: 20, mBottom: 20, mLeft: 22, mRight: 22,
     lineHeight: '1.15', paraSpacing: '0pt'
   };
 
@@ -979,13 +995,33 @@
     if (!sheetEl) return;
     const c = getCurrentPageConfig(cfg);
     const split = c.orient === 'landscape-split';
-    sheetEl.classList.remove('fmt-a4', 'fmt-letter', 'fmt-wide', 'orient-landscape', 'orient-landscape-split');
+    const distinct = split && c.splitDistinct !== false;
+    sheetEl.classList.remove('fmt-a4', 'fmt-letter', 'fmt-wide', 'orient-landscape', 'orient-landscape-split', 'split-distinct');
     sheetEl.classList.add(`fmt-${c.fmt || 'a4'}`);
     if (c.orient === 'landscape') sheetEl.classList.add('orient-landscape');
-    else if (split) sheetEl.classList.add('orient-landscape-split');
+    else if (split) {
+      sheetEl.classList.add('orient-landscape-split');
+      if (distinct) sheetEl.classList.add('split-distinct');
+    }
     const padL = split ? Math.max(8, Math.round((c.mLeft ?? 22) * 0.65)) : (c.mLeft ?? 22);
     const padR = split ? Math.max(8, Math.round((c.mRight ?? 22) * 0.65)) : (c.mRight ?? 22);
-    sheetEl.style.padding = `${c.mTop ?? 20}mm ${padR}mm ${c.mBottom ?? 20}mm ${padL}mm`;
+    const padStr = `${c.mTop ?? 20}mm ${padR}mm ${c.mBottom ?? 20}mm ${padL}mm`;
+    const halfCard = innerEl.closest('.clyde-half-card');
+    if (split && halfCard) {
+      sheetEl.style.padding = '0';
+      if (distinct) {
+        halfCard.style.padding = padStr;
+      } else {
+        const isRight = innerEl.dataset.half === 'right';
+        const innerGap = Math.max(6, Math.round((isRight ? padL : padR) * 0.45));
+        halfCard.style.padding = isRight
+          ? `${c.mTop ?? 20}mm ${padR}mm ${c.mBottom ?? 20}mm ${innerGap}mm`
+          : `${c.mTop ?? 20}mm ${innerGap}mm ${c.mBottom ?? 20}mm ${padL}mm`;
+      }
+    } else {
+      sheetEl.style.padding = padStr;
+      if (halfCard) halfCard.style.padding = '0';
+    }
     innerEl.style.lineHeight = c.lineHeight || currentLineHeight || '1.15';
     innerEl.style.setProperty('--para-gap', c.paraSpacing || currentParaSpacing || '0pt');
     innerEl.spellcheck = spellcheckEnabled;
@@ -1005,15 +1041,24 @@
     const sheet = document.createElement('div');
     sheet.className = 'clyde-page';
     if (c.orient === 'landscape-split') {
+      const leftCard = document.createElement('div');
+      leftCard.className = 'clyde-half-card';
       const leftInner = createPageInner(html || '<p><br></p>', 'left');
+      leftCard.appendChild(leftInner);
+
       const divider = document.createElement('div');
       divider.className = 'clyde-split-divider';
       divider.contentEditable = 'false';
       divider.setAttribute('aria-hidden', 'true');
+
+      const rightCard = document.createElement('div');
+      rightCard.className = 'clyde-half-card';
       const rightInner = createPageInner(htmlRight !== null ? htmlRight : '<p><br></p>', 'right');
-      sheet.appendChild(leftInner);
+      rightCard.appendChild(rightInner);
+
+      sheet.appendChild(leftCard);
       sheet.appendChild(divider);
-      sheet.appendChild(rightInner);
+      sheet.appendChild(rightCard);
       stylePageEl(leftInner, c);
       stylePageEl(rightInner, c);
     } else {
@@ -1025,7 +1070,17 @@
   }
 
   function getWriteHtml() {
-    return getPages().map(p => p.innerHTML).join('<div class="clyde-page-break"></div>');
+    return getPages().map(p => {
+      const dirty = p.querySelector('.clyde-multi-selected, .ios-wiggle, .clyde-block-drop-before, .clyde-block-drop-after, .dragging');
+      if (!dirty) return p.innerHTML;
+      const clone = p.cloneNode(true);
+      clone.querySelectorAll('.clyde-multi-selected, .ios-wiggle, .clyde-block-drop-before, .clyde-block-drop-after, .dragging').forEach(el => {
+        el.classList.remove('clyde-multi-selected', 'ios-wiggle', 'clyde-block-drop-before', 'clyde-block-drop-after', 'dragging');
+        if (!el.matches('.clyde-def-chip, .clyde-tag, .clyde-attn-badge')) el.removeAttribute('draggable');
+        if (el.getAttribute('class') === '') el.removeAttribute('class');
+      });
+      return clone.innerHTML;
+    }).join('<div class="clyde-page-break"></div>');
   }
 
   function setWriteHtml(html, cfg = null) {
@@ -1051,8 +1106,12 @@
       });
     }
     lastFocusedPage = getPages()[0] || null;
+    if (typeof normalizeCalloutContent === 'function') {
+      writeEditor.querySelectorAll('.clyde-callout').forEach(normalizeCalloutContent);
+    }
     paginatePages();
     if (typeof hydrateCodeBlocks === 'function') hydrateCodeBlocks();
+    if (typeof hydrateInlineChips === 'function') hydrateInlineChips();
   }
 
   function wrapBareTextNodes(page) {
@@ -1330,6 +1389,192 @@
     itemsEls[slashActiveIdx]?.scrollIntoView({ block: 'nearest' });
   }
 
+  function isBlankEditorBlock(el) {
+    return !!(el && ['P', 'DIV', 'H1', 'H2', 'H3'].includes(el.tagName)
+      && !el.className
+      && !el.textContent.trim()
+      && !el.querySelector('img,table,hr,pre,details,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+  }
+
+  function isSpecialBlockEl(el) {
+    return !!(el && (el.classList?.contains('clyde-code-wrap')
+      || el.classList?.contains('clyde-callout')
+      || el.classList?.contains('clyde-toggle')
+      || el.classList?.contains('clyde-def-card')
+      || el.classList?.contains('clyde-cols-2')
+      || el.classList?.contains('clyde-formula-box')
+      || el.classList?.contains('clyde-toc')
+      || ['PRE', 'TABLE', 'HR'].includes(el.tagName)));
+  }
+
+  function firstEditableLeaf(node) {
+    let cur = node;
+    while (cur && cur.nodeType === 1) {
+      if (cur.getAttribute?.('contenteditable') === 'false') return null;
+      if (!cur.firstChild) break;
+      cur = cur.firstChild;
+    }
+    return cur;
+  }
+
+  function placeCaretBeforeMovedNode(node, fallbackParent) {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const r = document.createRange();
+    if (node) {
+      const leaf = firstEditableLeaf(node);
+      if (leaf && leaf.nodeType === Node.TEXT_NODE) {
+        if (leaf.nodeValue.startsWith('\u200B')) leaf.nodeValue = leaf.nodeValue.replace(/^\u200B+/, '');
+        r.setStart(leaf, 0);
+      } else if (leaf && leaf.nodeType === 1 && !['BR', 'IMG', 'HR'].includes(leaf.tagName)) {
+        r.setStart(leaf, 0);
+      } else {
+        r.setStartBefore(node);
+      }
+    } else if (fallbackParent) {
+      let last = fallbackParent.lastChild;
+      if (isInlineChipEl(last)) {
+        last = document.createTextNode('\u00A0');
+        fallbackParent.appendChild(last);
+      }
+      if (last && last.nodeType === Node.TEXT_NODE) {
+        r.setStart(last, last.length);
+      } else {
+        r.selectNodeContents(fallbackParent);
+        r.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return;
+      }
+    }
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+
+  function findPrecedingBrInBlock(blk, startContainer, startOffset) {
+    if (startContainer.nodeType === Node.TEXT_NODE) {
+      if (startContainer.nodeValue.slice(0, startOffset).replace(/\u200B/g, '').length > 0) return null;
+    } else if (startOffset > 0) {
+      for (let i = startOffset - 1; i >= 0; i--) {
+        const ch = startContainer.childNodes[i];
+        if (ch?.nodeName === 'BR') return { br: ch, caretTarget: startContainer.childNodes[startOffset] || null };
+        if (ch && (ch.nodeType !== Node.TEXT_NODE || ch.nodeValue.replace(/\u200B/g, '').length > 0)) return null;
+      }
+      return null;
+    }
+    let cur = startContainer;
+    while (cur && cur !== blk) {
+      let prev = cur.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && !prev.nodeValue.replace(/\u200B/g, '')) {
+        prev = prev.previousSibling;
+      }
+      if (prev) {
+        if (prev.nodeName === 'BR') return { br: prev, caretTarget: cur };
+        return null;
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  function handleChipAwareBackspace(e, page, pages, idx) {
+    if (e.ctrlKey || e.altKey || e.shiftKey) return false;
+    const sel = window.getSelection();
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) return false;
+    const range = sel.getRangeAt(0);
+    const anchorEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const blk = anchorEl?.closest?.('p, div:not([class]), h1, h2, h3, li');
+    if (!blk || !page || !page.contains(blk)) return false;
+
+    const CHIP_SEL = '.clyde-def-chip, .clyde-tag, .clyde-attn-badge';
+    const brHit = findPrecedingBrInBlock(blk, range.startContainer, range.startOffset);
+    if (brHit && blk.querySelector(CHIP_SEL)) {
+      e.preventDefault();
+      let beforeBr = brHit.br.previousSibling;
+      while (beforeBr && beforeBr.nodeType === Node.TEXT_NODE && !beforeBr.nodeValue.replace(/\u200B/g, '')) {
+        const drop = beforeBr;
+        beforeBr = beforeBr.previousSibling;
+        drop.remove();
+      }
+      brHit.br.remove();
+      const target = brHit.caretTarget && brHit.caretTarget.isConnected ? brHit.caretTarget : null;
+      if (isInlineChipEl(beforeBr) && target) {
+        const txtStart = (target.textContent || '').replace(/^\u200B+/, '');
+        if (txtStart && !/^[\s\u00A0]/.test(txtStart)) {
+          beforeBr.after(document.createTextNode('\u00A0'));
+        }
+      }
+      placeCaretBeforeMovedNode(target, blk);
+      hydrateInlineChips();
+      paginatePages();
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+      playSound('tap');
+      return true;
+    }
+
+    const preRange = document.createRange();
+    preRange.setStart(blk, 0);
+    preRange.setEnd(range.startContainer, range.startOffset);
+    const atBlockStart = !preRange.toString().replace(/[\u200B\n]/g, '') && !preRange.cloneContents().querySelector('img,' + CHIP_SEL);
+    if (!atBlockStart) return false;
+
+    let targetPrev = blk.previousElementSibling;
+    if ((!targetPrev || !page.contains(targetPrev)) && idx > 0) {
+      targetPrev = pages[idx - 1]?.lastElementChild || null;
+    }
+    if (!targetPrev) return false;
+    if (isInlineChipEl(targetPrev)) {
+      const wrapP = document.createElement('p');
+      targetPrev.replaceWith(wrapP);
+      wrapP.appendChild(targetPrev);
+      targetPrev = wrapP;
+    }
+    if (!['P', 'DIV', 'H1', 'H2', 'H3', 'LI'].includes(targetPrev.tagName) || targetPrev.className) return false;
+    const involvesChip = !!(targetPrev.querySelector(CHIP_SEL) || blk.querySelector(CHIP_SEL));
+    if (!involvesChip) return false;
+
+    e.preventDefault();
+    while (targetPrev.lastChild && targetPrev.lastChild.nodeType === Node.TEXT_NODE && !targetPrev.lastChild.nodeValue.replace(/\u200B/g, '')) {
+      targetPrev.lastChild.remove();
+    }
+    if (targetPrev.lastChild?.nodeName === 'BR') targetPrev.lastChild.remove();
+
+    while (blk.lastChild && blk.lastChild.nodeType === Node.TEXT_NODE && !blk.lastChild.nodeValue.replace(/\u200B/g, '')) {
+      blk.lastChild.remove();
+    }
+    if (blk.lastChild?.nodeName === 'BR' && blk.childNodes.length > 1) blk.lastChild.remove();
+
+    const blkHasContent = !!(blk.textContent.replace(/[\u200B\n]/g, '') || blk.querySelector('img,' + CHIP_SEL));
+    if (!blkHasContent) {
+      blk.remove();
+      placeCaretBeforeMovedNode(null, targetPrev);
+    } else {
+      while (blk.firstChild && blk.firstChild.nodeType === Node.TEXT_NODE && !blk.firstChild.nodeValue.replace(/\u200B/g, '')) {
+        blk.firstChild.remove();
+      }
+      const firstMoved = blk.firstChild;
+      if (firstMoved && isInlineChipEl(targetPrev.lastChild)) {
+        const startText = (firstMoved.textContent || '').replace(/^\u200B+/, '');
+        if (!/^[\s\u00A0]/.test(startText)) {
+          targetPrev.appendChild(document.createTextNode('\u00A0'));
+        }
+      }
+      while (blk.firstChild) targetPrev.appendChild(blk.firstChild);
+      blk.remove();
+      placeCaretBeforeMovedNode(firstMoved, targetPrev);
+    }
+
+    lastFocusedPage = getPages().find(p => p.contains(targetPrev)) || page;
+    hydrateInlineChips();
+    paginatePages();
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+    playSound('tap');
+    return true;
+  }
+
   writeEditor.addEventListener('keydown', (e) => {
     // 1. Slash Menu Keyboard Navigation (↑ / ↓ / Enter / Tab)
     if (slashMenu.classList.contains('open')) {
@@ -1345,9 +1590,15 @@
       }
     }
 
-    // 1b. Code Block Editing UX (Enter = newline, Shift+Enter = exit block, Tab = 2 spaces)
-    const inCodePre = e.target.closest?.('.clyde-code-pre');
+    // 1b. Code Block Editing UX (Ctrl+A scoped, Enter = newline, Shift+Enter = exit block, Tab = 2 spaces)
+    const inCodePre = e.target.closest?.('.clyde-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-code-pre');
     if (inCodePre) {
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        e.stopPropagation();
+        selectCodeBlockAll(inCodePre);
+        return;
+      }
       if (e.key === 'Enter' && e.shiftKey) {
         e.preventDefault();
         const wrap = inCodePre.closest('.clyde-code-wrap') || inCodePre;
@@ -1375,6 +1626,95 @@
         pushHistorySnapshot(true);
         writeEditor.dispatchEvent(new Event('input'));
         return;
+      }
+      if (e.key === 'Backspace') {
+        const sel = window.getSelection();
+        if (sel && sel.isCollapsed && measureCodeCaret(inCodePre) === 0) {
+          e.preventDefault();
+          const wrap = inCodePre.closest('.clyde-code-wrap') || inCodePre;
+          const prev = wrap.previousElementSibling;
+          if (isBlankEditorBlock(prev)) {
+            prev.remove();
+            paginatePages();
+            pushHistorySnapshot(true);
+            writeEditor.dispatchEvent(new Event('input'));
+          } else if (!extractCodeText(inCodePre).trim()) {
+            const next = wrap.nextElementSibling;
+            wrap.remove();
+            if (prev) placeCaretAtEnd(prev);
+            else if (next) placeCaretAtStart(next);
+            paginatePages();
+            pushHistorySnapshot(true);
+            writeEditor.dispatchEvent(new Event('input'));
+          } else if (prev) {
+            placeCaretAtEnd(prev);
+          }
+        }
+        return;
+      }
+    }
+
+    // 1c. Attention / Callout Box Editing UX (Enter at end exits cleanly, Shift+Enter = newline inside, Backspace at start unwraps)
+    const inCallout = e.target.closest?.('.clyde-callout') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-callout');
+    if (inCallout) {
+      const sel = window.getSelection();
+      if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && sel && sel.rangeCount) {
+        e.preventDefault();
+        const range = sel.getRangeAt(0);
+        const afterRange = document.createRange();
+        afterRange.setStart(range.endContainer, range.endOffset);
+        afterRange.setEnd(inCallout, inCallout.childNodes.length);
+        const tailHasContent = !!(afterRange.toString().replace(/[\s\u00A0\u200B\n]/g, '') || afterRange.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+        if (!e.shiftKey && !tailHasContent) {
+          let next = inCallout.nextElementSibling;
+          if (!next || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(next.tagName) || next.className) {
+            next = document.createElement('p');
+            next.innerHTML = '<br>';
+            inCallout.after(next);
+          }
+          placeCaretAtStart(next);
+        } else {
+          range.deleteContents();
+          const br = document.createElement('br');
+          range.insertNode(br);
+          if (!br.nextSibling || (br.nextSibling.nodeType === Node.TEXT_NODE && !br.nextSibling.nodeValue && !br.nextSibling.nextSibling)) {
+            const sentinel = document.createElement('br');
+            br.after(sentinel);
+          }
+          const nr = document.createRange();
+          nr.setStartAfter(br);
+          nr.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(nr);
+        }
+        paginatePages();
+        pushHistorySnapshot(true);
+        writeEditor.dispatchEvent(new Event('input'));
+        return;
+      }
+      if (e.key === 'Backspace' && !e.ctrlKey && !e.altKey && !e.shiftKey && sel && sel.isCollapsed && sel.rangeCount) {
+        const range = sel.getRangeAt(0);
+        const titleEl = inCallout.querySelector('.clyde-callout-title');
+        const startIdx = titleEl ? [...inCallout.childNodes].indexOf(titleEl) + 1 : 0;
+        const preRange = document.createRange();
+        preRange.setStart(inCallout, startIdx);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        const atCalloutStart = !preRange.toString().replace(/[\u200B\n]/g, '') && !preRange.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge');
+        if (atCalloutStart) {
+          e.preventDefault();
+          const p = document.createElement('p');
+          [...inCallout.childNodes].forEach(ch => { if (ch !== titleEl) p.appendChild(ch); });
+          if (!p.textContent.replace(/[\u200B\n]/g, '').trim() && !p.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge')) {
+            p.innerHTML = '<br>';
+          }
+          inCallout.replaceWith(p);
+          placeCaretAtStart(p);
+          paginatePages();
+          pushHistorySnapshot(true);
+          writeEditor.dispatchEvent(new Event('input'));
+          playSound('tap');
+          return;
+        }
       }
     }
 
@@ -1408,6 +1748,18 @@
         pushHistorySnapshot(true);
         writeEditor.dispatchEvent(new Event('input'));
         return;
+      }
+      if (sel && sel.isCollapsed && node?.nodeType === Node.TEXT_NODE) {
+        const curRange = sel.getRangeAt(0);
+        if (convertTripleDashToHr(node, curRange.startOffset)) {
+          e.preventDefault();
+          paginatePages();
+          updateWriteMetrics();
+          pushHistorySnapshot(true);
+          writeEditor.dispatchEvent(new Event('input'));
+          playSound('script');
+          return;
+        }
       }
     }
 
@@ -1469,10 +1821,59 @@
       }
       pushHistorySnapshot(true);
       writeEditor.dispatchEvent(new Event('input'));
+    } else if (e.key === 'Delete') {
+      const sel = window.getSelection();
+      const page = getActivePage();
+      const node = sel?.anchorNode;
+      const anchorEl = node ? (node.nodeType === 1 ? node : node.parentElement) : null;
+      const blk = anchorEl?.closest?.('p, div:not([class]), h1, h2, h3');
+      if (blk && page && page.contains(blk) && isBlankEditorBlock(blk) && isSpecialBlockEl(blk.nextElementSibling)) {
+        e.preventDefault();
+        const nxt = blk.nextElementSibling;
+        const prev = blk.previousElementSibling;
+        blk.remove();
+        const targetEl = nxt.querySelector?.('.clyde-code-pre') || nxt;
+        if (targetEl && !prev) placeCaretAtStart(targetEl);
+        else if (nxt.querySelector?.('.clyde-code-pre')) placeCaretAtStart(nxt.querySelector('.clyde-code-pre'));
+        else if (prev) placeCaretAtEnd(prev);
+        paginatePages();
+        pushHistorySnapshot(true);
+        writeEditor.dispatchEvent(new Event('input'));
+      }
     } else if (e.key === 'Backspace') {
       const page = getActivePage();
       const pages = getPages();
       const idx = pages.indexOf(page);
+      const sel = window.getSelection();
+      const anchorEl = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+      const blk = anchorEl?.closest?.('p, div:not([class]), h1, h2, h3');
+      if (blk && page && page.contains(blk) && !blk.previousElementSibling && isBlankEditorBlock(blk) && isSpecialBlockEl(blk.nextElementSibling)) {
+        e.preventDefault();
+        const nxt = blk.nextElementSibling;
+        blk.remove();
+        const targetEl = nxt.querySelector?.('.clyde-code-pre') || nxt;
+        if (targetEl) placeCaretAtStart(targetEl);
+        paginatePages();
+        pushHistorySnapshot(true);
+        writeEditor.dispatchEvent(new Event('input'));
+        return;
+      }
+      if (handleChipAwareBackspace(e, page, pages, idx)) return;
+      if (blk && page && page.contains(blk) && sel?.isCollapsed && blk.previousElementSibling?.tagName === 'HR') {
+        const preRange = document.createRange();
+        preRange.setStart(blk, 0);
+        preRange.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+        if (!preRange.toString().replace(/[\u200B\n]/g, '') && !preRange.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge')) {
+          e.preventDefault();
+          blk.previousElementSibling.remove();
+          placeCaretAtStart(blk);
+          paginatePages();
+          pushHistorySnapshot(true);
+          writeEditor.dispatchEvent(new Event('input'));
+          playSound('tap');
+          return;
+        }
+      }
       if (idx > 0 && !page.textContent.trim() && !page.querySelector('img,table,hr,pre,details')) {
         e.preventDefault();
         const prev = pages[idx - 1];
@@ -1709,6 +2110,7 @@
     if (html) {
       e.preventDefault();
       document.execCommand('insertHTML', false, sanitizeHtml(html));
+      hydrateInlineChips();
     }
   });
 
@@ -1751,15 +2153,19 @@
       return;
     }
 
-    if (e.target.classList.contains('clyde-code-copy')) {
-      const wrap = e.target.closest('.clyde-code-wrap');
+    const copyBtn = e.target.closest('.clyde-code-copy');
+    if (copyBtn) {
+      const wrap = copyBtn.closest('.clyde-code-wrap');
       const pre = wrap?.querySelector('.clyde-code-pre');
       if (pre) {
         navigator.clipboard?.writeText(extractCodeText(pre)).catch(() => {});
-        const prevTxt = e.target.textContent;
-        e.target.textContent = 'Copié ✓';
+        copyBtn.innerHTML = CODE_CHECK_SVG;
+        copyBtn.classList.add('copied');
         playSound('script');
-        setTimeout(() => { e.target.textContent = prevTxt; }, 1200);
+        setTimeout(() => {
+          copyBtn.innerHTML = CODE_COPY_SVG;
+          copyBtn.classList.remove('copied');
+        }, 1200);
       }
       return;
     }
@@ -1870,16 +2276,707 @@
   const defWordInput = document.getElementById('defWordInput');
   const defTextInput = document.getElementById('defTextInput');
   let editingDefChip = null;
+  let savedDefRange = null;
+  let lastWriteRange = null;
+  let draggedInlineChip = null;
+  let draggedCodeWrap = null;
+
+  const multiMoveBar = document.getElementById('multiMoveBar');
+  const multiMoveDrag = document.getElementById('multiMoveDrag');
+  const multiMoveCount = document.getElementById('multiMoveCount');
+  const btnMultiUp = document.getElementById('btnMultiUp');
+  const btnMultiDown = document.getElementById('btnMultiDown');
+  const btnMultiClear = document.getElementById('btnMultiClear');
+  let selectedBlocks = [];
+  let previewWiggleItems = [];
+  let lastMultiAnchor = null;
+  let draggedBlockGroup = [];
+  let skipNextMultiClearClick = false;
+
+  function clearBlockDropIndicators() {
+    writeEditor.querySelectorAll('.clyde-block-drop-before, .clyde-block-drop-after').forEach(el => {
+      el.classList.remove('clyde-block-drop-before', 'clyde-block-drop-after');
+    });
+  }
+
+  function isInlineChipEl(el) {
+    return !!(el && el.nodeType === 1 && el.matches('.clyde-def-chip, .clyde-tag, .clyde-attn-badge'));
+  }
+
+  function getTopBlockInPage(node) {
+    const el = node?.nodeType === 1 ? node : node?.parentElement;
+    if (!el || !writeEditor.contains(el)) return null;
+    const pageInner = el.closest('.clyde-page-inner');
+    if (!pageInner) return null;
+    let cur = el;
+    while (cur && cur.parentElement !== pageInner) cur = cur.parentElement;
+    return cur && cur.parentElement === pageInner ? cur : null;
+  }
+
+  function getAllTopBlocks() {
+    return [...writeEditor.querySelectorAll('.clyde-page-inner > *')];
+  }
+
+  function isNodeAtStartOfBlock(node, blk) {
+    if (!node || !blk) return false;
+    if (node === blk) return true;
+    let cur = node;
+    while (cur && cur !== blk) {
+      let prev = cur.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && !prev.nodeValue) prev = prev.previousSibling;
+      if (prev) return false;
+      cur = cur.parentElement;
+    }
+    return cur === blk;
+  }
+
+  function normalizeItemOrder(items) {
+    const unique = [...new Set(items.filter(el => el && el.isConnected && writeEditor.contains(el)))];
+    unique.sort((a, b) => (a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)));
+    return unique.filter((el, idx) => !unique.some((other, j) => j !== idx && other.contains(el)));
+  }
+
+  function getOrderedSelectedBlocks() {
+    selectedBlocks = normalizeItemOrder(selectedBlocks);
+    return selectedBlocks;
+  }
+
+  function getBlocksFromSelection() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return [];
+    const r = sel.getRangeAt(0);
+    if (!writeEditor.contains(r.startContainer) || !writeEditor.contains(r.endContainer)) return [];
+    const startPre = r.startContainer.parentElement?.closest?.('.clyde-code-pre');
+    if (startPre && startPre === r.endContainer.parentElement?.closest?.('.clyde-code-pre')) return [];
+    const startBlk = getTopBlockInPage(r.startContainer);
+    const endBlk = getTopBlockInPage(r.endContainer);
+    if (!startBlk || !endBlk) return [];
+    const all = getAllTopBlocks();
+    const sIdx = all.indexOf(startBlk);
+    let eIdx = all.indexOf(endBlk);
+    if (sIdx < 0 || eIdx < 0) return [];
+    const lo = Math.min(sIdx, eIdx);
+    let hi = Math.max(sIdx, eIdx);
+    if (hi > lo && r.endOffset === 0 && endBlk === all[hi] && isNodeAtStartOfBlock(r.endContainer, endBlk)) {
+      hi -= 1;
+    }
+    return hi - lo + 1 >= 2 ? all.slice(lo, hi + 1) : [];
+  }
+
+  function clearPreviewWiggle() {
+    previewWiggleItems.forEach(el => {
+      if (el && !selectedBlocks.includes(el)) el.classList.remove('ios-wiggle');
+    });
+    previewWiggleItems = [];
+  }
+
+  function applyMultiSelectionVisuals() {
+    const ordered = getOrderedSelectedBlocks();
+    writeEditor.querySelectorAll('.clyde-multi-selected, .ios-wiggle').forEach(el => {
+      if (!ordered.includes(el) && !previewWiggleItems.includes(el) && el !== draggedCodeWrap && el !== draggedInlineChip) {
+        el.classList.remove('clyde-multi-selected', 'ios-wiggle');
+        if (!isInlineChipEl(el)) el.removeAttribute('draggable');
+      }
+    });
+    ordered.forEach(el => {
+      el.classList.add('clyde-multi-selected', 'ios-wiggle');
+      el.draggable = true;
+    });
+  }
+
+  function setMultiBlocks(items) {
+    clearPreviewWiggle();
+    selectedBlocks = normalizeItemOrder(items);
+    applyMultiSelectionVisuals();
+    syncMultiMoveBar();
+  }
+
+  function clearMultiSelection() {
+    clearPreviewWiggle();
+    selectedBlocks.forEach(el => {
+      el.classList.remove('clyde-multi-selected', 'ios-wiggle', 'dragging');
+      if (!isInlineChipEl(el)) el.removeAttribute('draggable');
+    });
+    selectedBlocks = [];
+    lastMultiAnchor = null;
+    if (multiMoveBar) {
+      multiMoveBar.style.opacity = '';
+      multiMoveBar.style.pointerEvents = '';
+    }
+    syncMultiMoveBar();
+  }
+
+  function syncMultiMoveBar() {
+    if (!multiMoveBar) return;
+    if (!document.getElementById('view-write')?.classList.contains('active')) {
+      multiMoveBar.classList.remove('open');
+      return;
+    }
+    const selItems = getOrderedSelectedBlocks();
+    const activeItems = selItems.length ? selItems : getBlocksFromSelection();
+    if (!activeItems.length) {
+      multiMoveBar.classList.remove('open');
+      return;
+    }
+    const isChips = activeItems.every(isInlineChipEl);
+    if (multiMoveCount) {
+      const n = activeItems.length;
+      multiMoveCount.textContent = isChips
+        ? `${n} puce${n > 1 ? 's' : ''}`
+        : `${n} bloc${n > 1 ? 's' : ''}`;
+    }
+    let minL = Infinity, maxR = -Infinity, minT = Infinity, maxB = -Infinity;
+    activeItems.forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return;
+      minL = Math.min(minL, r.left);
+      maxR = Math.max(maxR, r.right);
+      minT = Math.min(minT, r.top);
+      maxB = Math.max(maxB, r.bottom);
+    });
+    if (!isFinite(minT)) {
+      multiMoveBar.classList.remove('open');
+      return;
+    }
+    const barW = 248;
+    const center = (minL + maxR) / 2;
+    const left = Math.max(16, Math.min(window.innerWidth - barW - 16, center - barW / 2));
+    const top = minT >= 98 ? minT - 44 : Math.min(window.innerHeight - 54, maxB + 8);
+    multiMoveBar.style.left = `${Math.round(left)}px`;
+    multiMoveBar.style.top = `${Math.round(top)}px`;
+    multiMoveBar.classList.add('open');
+  }
+
+  function getMovableBlockList(items) {
+    const raw = [];
+    items.forEach(el => {
+      const top = el.parentElement?.classList?.contains('clyde-page-inner') ? el : getTopBlockInPage(el);
+      if (top) raw.push(top);
+    });
+    return normalizeItemOrder(raw);
+  }
+
+  function moveBlockGroup(dir) {
+    let items = getOrderedSelectedBlocks();
+    if (!items.length) {
+      const rangeBlocks = getBlocksFromSelection();
+      if (rangeBlocks.length) {
+        window.getSelection()?.removeAllRanges();
+        setMultiBlocks(rangeBlocks);
+        items = getOrderedSelectedBlocks();
+      } else {
+        const curBlk = getTopBlockInPage(window.getSelection()?.anchorNode);
+        if (curBlk) items = [curBlk];
+      }
+    }
+    if (!items.length) return false;
+
+    const allChips = items.every(isInlineChipEl);
+    if (allChips && items.length > 0 && selectedBlocks.length > 0) {
+      if (dir < 0) {
+        const first = items[0];
+        let prev = first.previousSibling;
+        while (prev && prev.nodeType === Node.TEXT_NODE && !prev.nodeValue.trim() && prev.previousSibling) prev = prev.previousSibling;
+        if (prev && !items.includes(prev)) {
+          prev.before(...items);
+        } else {
+          const blk = getTopBlockInPage(first);
+          const all = getAllTopBlocks();
+          const idx = all.indexOf(blk);
+          if (idx > 0) all[idx - 1].append(...items);
+        }
+      } else {
+        const last = items[items.length - 1];
+        let next = last.nextSibling;
+        while (next && next.nodeType === Node.TEXT_NODE && !next.nodeValue.trim() && next.nextSibling) next = next.nextSibling;
+        if (next && !items.includes(next)) {
+          next.after(...items);
+        } else {
+          const blk = getTopBlockInPage(last);
+          const all = getAllTopBlocks();
+          const idx = all.indexOf(blk);
+          if (idx >= 0 && idx < all.length - 1) all[idx + 1].prepend(...items);
+        }
+      }
+      hydrateInlineChips();
+      applyMultiSelectionVisuals();
+    } else {
+      const blocks = getMovableBlockList(items);
+      if (!blocks.length) return false;
+      const all = getAllTopBlocks();
+      if (dir < 0) {
+        const idx = all.indexOf(blocks[0]);
+        if (idx <= 0) return false;
+        all[idx - 1].before(...blocks);
+      } else {
+        const idx = all.indexOf(blocks[blocks.length - 1]);
+        if (idx < 0 || idx >= all.length - 1) return false;
+        all[idx + 1].after(...blocks);
+      }
+      if (selectedBlocks.length) {
+        selectedBlocks = blocks;
+        applyMultiSelectionVisuals();
+      } else {
+        blocks.forEach(b => b.classList.add('ios-wiggle'));
+        setTimeout(() => {
+          blocks.forEach(b => { if (!selectedBlocks.includes(b)) b.classList.remove('ios-wiggle'); });
+        }, 420);
+      }
+      const lastB = blocks[blocks.length - 1];
+      if (lastB?.classList.contains('clyde-code-wrap') && !lastB.nextElementSibling) {
+        const p = document.createElement('p');
+        p.innerHTML = '<br>';
+        lastB.after(p);
+      }
+    }
+
+    paginatePages();
+    syncMultiMoveBar();
+    items[0]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+    playSound('tap');
+    return true;
+  }
+
+  document.addEventListener('selectionchange', () => {
+    if (!document.getElementById('view-write')?.classList.contains('active')) return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount) {
+      const r = sel.getRangeAt(0);
+      if (writeEditor.contains(r.startContainer) && !r.startContainer.parentElement?.closest?.('.clyde-code-pre')) {
+        lastWriteRange = r.cloneRange();
+      }
+    }
+    syncMultiMoveBar();
+  });
+
+  writeEditor.addEventListener('mouseup', () => {
+    setTimeout(syncMultiMoveBar, 0);
+  });
+
+  writeEditor.closest('.write-area')?.addEventListener('scroll', syncMultiMoveBar, { passive: true });
+
+  multiMoveDrag?.addEventListener('mouseenter', () => {
+    if (selectedBlocks.length || draggedBlockGroup.length) return;
+    const rangeBlocks = getBlocksFromSelection();
+    if (!rangeBlocks.length) return;
+    previewWiggleItems = rangeBlocks;
+    rangeBlocks.forEach(el => el.classList.add('ios-wiggle'));
+  });
+
+  multiMoveDrag?.addEventListener('mouseleave', () => {
+    if (!draggedBlockGroup.length) clearPreviewWiggle();
+  });
+
+  multiMoveDrag?.addEventListener('dragstart', (e) => {
+    const group = getOrderedSelectedBlocks().length ? getOrderedSelectedBlocks() : getBlocksFromSelection();
+    if (!group.length) {
+      e.preventDefault();
+      return;
+    }
+    window.getSelection()?.removeAllRanges();
+    setMultiBlocks(group);
+    draggedBlockGroup = getOrderedSelectedBlocks();
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/clyde-group', String(draggedBlockGroup.length)); } catch {}
+    draggedBlockGroup.forEach(el => el.classList.add('dragging', 'ios-wiggle'));
+    if (multiMoveBar) {
+      multiMoveBar.style.opacity = '0.25';
+      multiMoveBar.style.pointerEvents = 'none';
+    }
+    defHoverTooltip.classList.remove('open');
+  });
+
+  btnMultiUp?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    moveBlockGroup(-1);
+  });
+
+  btnMultiDown?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    moveBlockGroup(1);
+  });
+
+  btnMultiClear?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearMultiSelection();
+  });
+
+  writeEditor.addEventListener('click', (e) => {
+    if (skipNextMultiClearClick) {
+      skipNextMultiClearClick = false;
+      return;
+    }
+    if (e.target.closest?.('button, select, input, textarea, .clyde-code-actions, a[href]')) return;
+    const ctrlToggle = e.ctrlKey || e.metaKey;
+    const shiftExtend = e.shiftKey && selectedBlocks.length > 0;
+    if (!ctrlToggle && !shiftExtend) {
+      if (selectedBlocks.length) clearMultiSelection();
+      return;
+    }
+    const chip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
+    const blk = chip || getTopBlockInPage(e.target);
+    if (!blk) return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+
+    if (shiftExtend && lastMultiAnchor && lastMultiAnchor.isConnected) {
+      const anchorIsChip = isInlineChipEl(lastMultiAnchor);
+      const blkIsChip = isInlineChipEl(blk);
+      if (anchorIsChip && blkIsChip) {
+        const chips = [...writeEditor.querySelectorAll('.clyde-def-chip, .clyde-tag, .clyde-attn-badge')];
+        const a = chips.indexOf(lastMultiAnchor);
+        const b = chips.indexOf(blk);
+        if (a >= 0 && b >= 0) {
+          setMultiBlocks([...selectedBlocks, ...chips.slice(Math.min(a, b), Math.max(a, b) + 1)]);
+          playSound('tap');
+          return;
+        }
+      } else {
+        const aTop = getTopBlockInPage(lastMultiAnchor);
+        const bTop = getTopBlockInPage(blk);
+        const all = getAllTopBlocks();
+        const a = all.indexOf(aTop);
+        const b = all.indexOf(bTop);
+        if (a >= 0 && b >= 0) {
+          setMultiBlocks(all.slice(Math.min(a, b), Math.max(a, b) + 1));
+          playSound('tap');
+          return;
+        }
+      }
+    }
+
+    const existsIdx = selectedBlocks.indexOf(blk);
+    if (existsIdx >= 0) {
+      blk.classList.remove('clyde-multi-selected', 'ios-wiggle');
+      if (!isInlineChipEl(blk)) blk.removeAttribute('draggable');
+      selectedBlocks.splice(existsIdx, 1);
+    } else {
+      selectedBlocks.push(blk);
+      lastMultiAnchor = blk;
+    }
+    setMultiBlocks(selectedBlocks);
+    playSound('tap');
+  }, true);
+
+  function hydrateInlineChips() {
+    writeEditor.querySelectorAll('.clyde-def-chip, .clyde-tag, .clyde-attn-badge').forEach(el => {
+      el.contentEditable = 'false';
+      el.draggable = true;
+      if (el.classList.contains('clyde-def-chip') && el.hasAttribute('title')) {
+        el.removeAttribute('title');
+      }
+    });
+  }
+
+  writeEditor.addEventListener('dragstart', (e) => {
+    const codeHead = e.target.closest?.('.clyde-code-head');
+    const hitChip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
+    const hitMulti = e.target.closest?.('.clyde-multi-selected');
+    if (hitMulti && !e.target.closest?.('.clyde-code-actions, select, button') && selectedBlocks.includes(hitMulti)) {
+      draggedBlockGroup = getOrderedSelectedBlocks();
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/clyde-group', String(draggedBlockGroup.length)); } catch {}
+      draggedBlockGroup.forEach(el => el.classList.add('dragging', 'ios-wiggle'));
+      if (multiMoveBar) {
+        multiMoveBar.style.opacity = '0.25';
+        multiMoveBar.style.pointerEvents = 'none';
+      }
+      defHoverTooltip.classList.remove('open');
+      return;
+    }
+    if (codeHead && !e.target.closest?.('.clyde-code-actions, select, button')) {
+      const wrap = codeHead.closest('.clyde-code-wrap');
+      if (wrap) {
+        draggedCodeWrap = wrap;
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/clyde-block', '1'); } catch {}
+        wrap.classList.add('dragging', 'ios-wiggle');
+        defHoverTooltip.classList.remove('open');
+        return;
+      }
+    }
+    if (!hitChip) return;
+    draggedInlineChip = hitChip;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/clyde-chip', '1'); } catch {}
+    hitChip.classList.add('dragging', 'ios-wiggle');
+    defHoverTooltip.classList.remove('open');
+  });
+
+  writeEditor.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) return;
+    if (draggedBlockGroup.length) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      clearBlockDropIndicators();
+      const allChips = draggedBlockGroup.every(isInlineChipEl);
+      if (allChips) {
+        const r = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+        if (r && writeEditor.contains(r.startContainer)) {
+          const host = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+          if (host?.closest('.clyde-page-inner') && !draggedBlockGroup.some(c => c.contains(host)) && !host.closest('[contenteditable="false"]')) {
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(r);
+          }
+        }
+        return;
+      }
+      const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+      if (!targetPage) return;
+      const moveBlocks = getMovableBlockList(draggedBlockGroup);
+      let targetBlk = getTopBlockInPage(e.target);
+      if (targetBlk && (moveBlocks.includes(targetBlk) || !targetPage.contains(targetBlk))) targetBlk = null;
+      if (!targetBlk) targetBlk = [...targetPage.children].find(ch => !moveBlocks.includes(ch) && ch.getBoundingClientRect().bottom >= e.clientY);
+      if (!targetBlk) {
+        const remaining = [...targetPage.children].filter(ch => !moveBlocks.includes(ch));
+        targetBlk = remaining[remaining.length - 1] || null;
+      }
+      if (targetBlk && !moveBlocks.includes(targetBlk)) {
+        const r = targetBlk.getBoundingClientRect();
+        targetBlk.classList.add(e.clientY < r.top + r.height / 2 ? 'clyde-block-drop-before' : 'clyde-block-drop-after');
+      }
+      return;
+    }
+    if (draggedCodeWrap) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      clearBlockDropIndicators();
+      const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+      if (!targetPage) return;
+      let targetBlk = e.target.closest?.('.clyde-page-inner > *');
+      if (targetBlk && (targetBlk === draggedCodeWrap || !targetPage.contains(targetBlk))) targetBlk = null;
+      if (!targetBlk) targetBlk = [...targetPage.children].find(ch => ch !== draggedCodeWrap && ch.getBoundingClientRect().bottom >= e.clientY);
+      if (targetBlk && targetBlk !== draggedCodeWrap) {
+        const r = targetBlk.getBoundingClientRect();
+        targetBlk.classList.add(e.clientY < r.top + r.height / 2 ? 'clyde-block-drop-before' : 'clyde-block-drop-after');
+      }
+      return;
+    }
+    if (!draggedInlineChip) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const r = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    if (r && writeEditor.contains(r.startContainer)) {
+      const host = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+      if (host?.closest('.clyde-page-inner') && !draggedInlineChip.contains(host) && !host.closest('[contenteditable="false"]')) {
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+    }
+  });
+
+  writeEditor.addEventListener('drop', (e) => {
+    if (draggedBlockGroup.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      const group = draggedBlockGroup.slice();
+      draggedBlockGroup = [];
+      clearBlockDropIndicators();
+      group.forEach(el => el.classList.remove('dragging'));
+      if (multiMoveBar) {
+        multiMoveBar.style.opacity = '';
+        multiMoveBar.style.pointerEvents = '';
+      }
+      skipNextMultiClearClick = true;
+      setTimeout(() => { skipNextMultiClearClick = false; }, 120);
+
+      const allChips = group.every(isInlineChipEl);
+      if (allChips) {
+        let dropRange = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+        const hitChip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
+        if (hitChip && !group.includes(hitChip) && writeEditor.contains(hitChip)) {
+          const rect = hitChip.getBoundingClientRect();
+          dropRange = document.createRange();
+          if (e.clientX < rect.left + rect.width / 2) dropRange.setStartBefore(hitChip);
+          else dropRange.setStartAfter(hitChip);
+          dropRange.collapse(true);
+        }
+        if (!dropRange || !writeEditor.contains(dropRange.startContainer)) return;
+        const dropHost = dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement;
+        const targetPage = dropHost?.closest('.clyde-page-inner');
+        if (!targetPage || group.some(c => c.contains(dropRange.startContainer))) return;
+        if (dropHost?.closest('.clyde-code-wrap, .clyde-toc')) return;
+
+        const marker = document.createElement('span');
+        marker.dataset.clydeDrop = '1';
+        dropRange.insertNode(marker);
+        const frag = document.createDocumentFragment();
+        group.forEach((chip, i) => {
+          chip.remove();
+          frag.appendChild(chip);
+          if (i < group.length - 1) frag.appendChild(document.createTextNode('\u00A0'));
+        });
+        marker.replaceWith(frag);
+        const lastChip = group[group.length - 1];
+        if (!lastChip.nextSibling || (lastChip.nextSibling.nodeType === Node.TEXT_NODE && !/^\s/.test(lastChip.nextSibling.nodeValue))) {
+          lastChip.after(document.createTextNode('\u00A0'));
+        }
+        hydrateInlineChips();
+        setMultiBlocks(group);
+      } else {
+        const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+        if (!targetPage) return;
+        const moveBlocks = getMovableBlockList(group);
+        let targetBlk = getTopBlockInPage(e.target);
+        if (targetBlk && (moveBlocks.includes(targetBlk) || !targetPage.contains(targetBlk))) targetBlk = null;
+        if (!targetBlk) targetBlk = [...targetPage.children].find(ch => !moveBlocks.includes(ch) && ch.getBoundingClientRect().bottom >= e.clientY);
+        if (!targetBlk) {
+          const remaining = [...targetPage.children].filter(ch => !moveBlocks.includes(ch));
+          targetBlk = remaining[remaining.length - 1] || null;
+        }
+        if (targetBlk && !moveBlocks.includes(targetBlk) && targetPage.contains(targetBlk)) {
+          const r = targetBlk.getBoundingClientRect();
+          if (e.clientY < r.top + r.height / 2) targetBlk.before(...moveBlocks);
+          else targetBlk.after(...moveBlocks);
+        } else {
+          targetPage.append(...moveBlocks);
+        }
+        const lastB = moveBlocks[moveBlocks.length - 1];
+        if (lastB?.classList.contains('clyde-code-wrap') && !lastB.nextElementSibling) {
+          const p = document.createElement('p');
+          p.innerHTML = '<br>';
+          lastB.after(p);
+        }
+        setMultiBlocks(moveBlocks);
+      }
+
+      paginatePages();
+      syncMultiMoveBar();
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+      playSound('tap');
+      return;
+    }
+    if (draggedCodeWrap) {
+      e.preventDefault();
+      e.stopPropagation();
+      const wrap = draggedCodeWrap;
+      wrap.classList.remove('dragging', 'ios-wiggle');
+      draggedCodeWrap = null;
+      clearBlockDropIndicators();
+
+      const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+      if (!targetPage) return;
+      let targetBlk = e.target.closest?.('.clyde-page-inner > *');
+      if (targetBlk === wrap) return;
+      if (!targetBlk) targetBlk = [...targetPage.children].find(ch => ch !== wrap && ch.getBoundingClientRect().bottom >= e.clientY) || targetPage.lastElementChild;
+
+      if (targetBlk && targetBlk !== wrap && targetPage.contains(targetBlk)) {
+        const r = targetBlk.getBoundingClientRect();
+        if (e.clientY < r.top + r.height / 2) targetBlk.before(wrap);
+        else targetBlk.after(wrap);
+      } else {
+        targetPage.appendChild(wrap);
+      }
+      if (!wrap.nextElementSibling) {
+        const p = document.createElement('p');
+        p.innerHTML = '<br>';
+        wrap.after(p);
+      }
+      const pre = wrap.querySelector('.clyde-code-pre');
+      if (pre) placeCaretAtStart(pre);
+      paginatePages();
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+      playSound('tap');
+      return;
+    }
+    if (!draggedInlineChip) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const chip = draggedInlineChip;
+    chip.classList.remove('dragging', 'ios-wiggle');
+    draggedInlineChip = null;
+
+    let dropRange = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    const hitChip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
+    if (hitChip && hitChip !== chip && writeEditor.contains(hitChip)) {
+      const rect = hitChip.getBoundingClientRect();
+      dropRange = document.createRange();
+      if (e.clientX < rect.left + rect.width / 2) dropRange.setStartBefore(hitChip);
+      else dropRange.setStartAfter(hitChip);
+      dropRange.collapse(true);
+    }
+
+    if (!dropRange || !writeEditor.contains(dropRange.startContainer)) return;
+    const targetPage = (dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement)?.closest('.clyde-page-inner');
+    if (!targetPage || chip.contains(dropRange.startContainer)) return;
+    if ((dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement)?.closest('.clyde-code-wrap, .clyde-toc')) return;
+
+    const marker = document.createElement('span');
+    marker.dataset.clydeDrop = '1';
+    dropRange.insertNode(marker);
+    chip.remove();
+    marker.replaceWith(chip);
+
+    if (!chip.nextSibling || (chip.nextSibling.nodeType === Node.TEXT_NODE && !/^\s/.test(chip.nextSibling.nodeValue))) {
+      chip.after(document.createTextNode('\u00A0'));
+    }
+    const sel = window.getSelection();
+    const afterRange = document.createRange();
+    if (chip.nextSibling && chip.nextSibling.nodeType === Node.TEXT_NODE) {
+      afterRange.setStart(chip.nextSibling, Math.min(1, chip.nextSibling.length));
+    } else {
+      afterRange.setStartAfter(chip);
+    }
+    afterRange.collapse(true);
+    targetPage.focus();
+    sel.removeAllRanges();
+    sel.addRange(afterRange);
+
+    hydrateInlineChips();
+    paginatePages();
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+    playSound('tap');
+  });
+
+  document.addEventListener('dragend', () => {
+    clearBlockDropIndicators();
+    if (multiMoveBar) {
+      multiMoveBar.style.opacity = '';
+      multiMoveBar.style.pointerEvents = '';
+    }
+    if (draggedBlockGroup.length) {
+      draggedBlockGroup.forEach(el => el.classList.remove('dragging'));
+      draggedBlockGroup = [];
+      applyMultiSelectionVisuals();
+      syncMultiMoveBar();
+    }
+    if (draggedCodeWrap) {
+      draggedCodeWrap.classList.remove('dragging', 'ios-wiggle');
+      draggedCodeWrap = null;
+    }
+    if (draggedInlineChip) {
+      draggedInlineChip.classList.remove('dragging', 'ios-wiggle');
+      draggedInlineChip = null;
+    }
+  });
 
   writeEditor.addEventListener('mouseover', (e) => {
     const chip = e.target.closest('.clyde-def-chip');
-    if (!chip) return;
+    if (!chip || draggedInlineChip) return;
+    if (chip.hasAttribute('title')) chip.removeAttribute('title');
     defTooltipWord.textContent = chip.textContent;
-    defTooltipBody.textContent = chip.getAttribute('data-def') || 'Double-cliquez pour modifier la définition';
-    const r = chip.getBoundingClientRect();
-    defHoverTooltip.style.left = Math.min(r.left, window.innerWidth - 320) + 'px';
-    defHoverTooltip.style.top = (r.top > 100 ? r.top - 64 : r.bottom + 8) + 'px';
+    defTooltipBody.textContent = (chip.getAttribute('data-def') || 'Double-cliquez pour modifier la définition').replace(/\r\n/g, '\n');
     defHoverTooltip.classList.add('open');
+    const r = chip.getBoundingClientRect();
+    const tw = defHoverTooltip.offsetWidth || 320;
+    const th = defHoverTooltip.offsetHeight || 72;
+    const left = Math.max(12, Math.min(window.innerWidth - tw - 12, r.left));
+    const top = r.top >= th + 18
+      ? r.top - th - 8
+      : Math.min(window.innerHeight - th - 12, r.bottom + 8);
+    defHoverTooltip.style.left = `${Math.round(left)}px`;
+    defHoverTooltip.style.top = `${Math.round(Math.max(12, top))}px`;
   });
 
   writeEditor.addEventListener('mouseout', (e) => {
@@ -1897,31 +2994,78 @@
   function openDefModal(chip = null) {
     editingDefChip = chip;
     if (chip) {
+      savedDefRange = null;
       defWordInput.value = chip.textContent;
-      defTextInput.value = chip.getAttribute('data-def') || '';
+      defTextInput.value = (chip.getAttribute('data-def') || '').replace(/\r\n/g, '\n');
     } else {
       const sel = window.getSelection();
-      defWordInput.value = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+      const range = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+      const liveInWrite = range && writeEditor.contains(range.startContainer) ? range.cloneRange() : null;
+      const cachedInWrite = (!liveInWrite && lastWriteRange && writeEditor.contains(lastWriteRange.startContainer)) ? lastWriteRange.cloneRange() : null;
+      savedDefRange = liveInWrite || cachedInWrite;
+      defWordInput.value = sel && !sel.isCollapsed && liveInWrite ? sel.toString().trim() : '';
       defTextInput.value = '';
     }
     defModal.classList.add('open');
     (defWordInput.value ? defTextInput : defWordInput).focus();
   }
 
-  document.getElementById('btnDefCancel').addEventListener('click', () => defModal.classList.remove('open'));
+  document.getElementById('btnDefCancel').addEventListener('click', () => {
+    savedDefRange = null;
+    editingDefChip = null;
+    defModal.classList.remove('open');
+  });
   document.getElementById('btnDefSave').addEventListener('click', () => {
     const word = defWordInput.value.trim() || 'Terme';
-    const def = defTextInput.value.trim() || 'Définition...';
+    const def = defTextInput.value.replace(/\r\n/g, '\n').trim() || 'Définition...';
     defModal.classList.remove('open');
     if (editingDefChip) {
       editingDefChip.textContent = word;
       editingDefChip.setAttribute('data-def', def);
+      editingDefChip.removeAttribute('title');
+      editingDefChip.contentEditable = 'false';
+      editingDefChip.draggable = true;
       editingDefChip = null;
       pushHistorySnapshot(true);
       writeEditor.dispatchEvent(new Event('input'));
     } else {
-      focusWriteEditor();
-      document.execCommand('insertHTML', false, `<span class="clyde-def-chip" data-def="${escapeHtml(def)}">${escapeHtml(word)}</span>&nbsp;`);
+      const chip = document.createElement('span');
+      chip.className = 'clyde-def-chip';
+      chip.contentEditable = 'false';
+      chip.draggable = true;
+      chip.setAttribute('data-def', def);
+      chip.textContent = word;
+      const space = document.createTextNode('\u00A0');
+
+      const sel = window.getSelection();
+      if (savedDefRange && writeEditor.contains(savedDefRange.startContainer)) {
+        const targetPage = (savedDefRange.startContainer.nodeType === 1 ? savedDefRange.startContainer : savedDefRange.startContainer.parentElement)?.closest('.clyde-page-inner');
+        if (targetPage) { lastFocusedPage = targetPage; targetPage.focus(); }
+        sel.removeAllRanges();
+        sel.addRange(savedDefRange);
+        if (!savedDefRange.collapsed) savedDefRange.deleteContents();
+        savedDefRange.insertNode(space);
+        savedDefRange.insertNode(chip);
+        const nr = document.createRange();
+        nr.setStart(space, 1);
+        nr.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nr);
+      } else {
+        focusWriteEditor();
+        const curSel = window.getSelection();
+        if (curSel && curSel.rangeCount) {
+          const r = curSel.getRangeAt(0);
+          r.insertNode(space);
+          r.insertNode(chip);
+          const nr = document.createRange();
+          nr.setStart(space, 1);
+          nr.collapse(true);
+          curSel.removeAllRanges();
+          curSel.addRange(nr);
+        }
+      }
+      savedDefRange = null;
       pushHistorySnapshot(true);
       writeEditor.dispatchEvent(new Event('input'));
     }
@@ -1938,7 +3082,8 @@
 
   function insertInlineTag() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, '<span class="clyde-tag" data-color="iris" title="Cliquer pour changer la couleur">Étiquette</span>&nbsp;');
+    document.execCommand('insertHTML', false, '<span class="clyde-tag" contenteditable="false" draggable="true" data-color="iris" title="Cliquer pour changer la couleur · Glisser pour déplacer">Étiquette</span>&nbsp;');
+    hydrateInlineChips();
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
   }
@@ -2012,10 +3157,11 @@
         if (m.index > last) html += escapeHtml(clean.slice(last, m.index));
         if (m[1]) html += `<span class="tok-cm">${escapeHtml(m[1])}</span>`;
         else if (m[2]) {
-          const isHashCm = m[2].startsWith('#');
-          if (!isHashCm || eff === 'py' || eff === 'bash') html += `<span class="tok-cm">${escapeHtml(m[2])}</span>`;
-          else if (eff === 'cs') html += `<span class="tok-kw">${escapeHtml(m[2])}</span>`;
-          else html += escapeHtml(m[2]);
+          if (eff === 'cs' && /^#(?:if|elif|else|endif|region|endregion|define|undef|pragma|nullable)\b/i.test(m[2])) {
+            html += `<span class="tok-kw">${escapeHtml(m[2])}</span>`;
+          } else {
+            html += `<span class="tok-cm">${escapeHtml(m[2])}</span>`;
+          }
         } else if (m[3]) {
           if (eff === 'json' && /^\s*:/.test(clean.slice(rx.lastIndex))) html += `<span class="tok-prop">${escapeHtml(m[3])}</span>`;
           else html += `<span class="tok-str">${escapeHtml(m[3])}</span>`;
@@ -2155,9 +3301,63 @@
     }
   }
 
+  const CODE_COPY_SVG = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+  const CODE_CHECK_SVG = '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+  function selectCodeBlockAll(preEl) {
+    if (!preEl) return false;
+    preEl.focus();
+    const r = document.createRange();
+    r.setStart(preEl, 0);
+    const eol = preEl.querySelector('.clyde-code-eol');
+    if (eol) r.setEndBefore(eol);
+    else r.setEnd(preEl, preEl.childNodes.length);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    return true;
+  }
+
+  function buildCodeHeadHtml(langVal = 'auto', sizeVal = '9pt') {
+    const langs = [['auto','Auto'],['js','JS / TS'],['py','Python'],['cs','C# / Java'],['html','HTML'],['css','CSS'],['sql','SQL'],['bash','Bash / PS'],['json','JSON']];
+    const sizes = ['7pt','8pt','9pt','10pt','11pt','12pt','14pt','16pt'];
+    const opts = langs.map(([v, l]) => `<option value="${v}"${v === langVal ? ' selected' : ''}>${l}</option>`).join('');
+    const sOpts = sizes.map(s => `<option value="${s}"${s === sizeVal ? ' selected' : ''}>${s.replace('pt', ' pt')}</option>`).join('');
+    return `<div class="clyde-code-dots" aria-hidden="true"><span class="clyde-dot-r"></span><span class="clyde-dot-y"></span><span class="clyde-dot-g"></span></div><div class="clyde-code-actions"><select class="clyde-code-size" title="Taille du code">${sOpts}</select><select class="clyde-code-lang" title="Langage">${opts}</select><button type="button" class="clyde-code-copy" title="Copier le code" aria-label="Copier le code">${CODE_COPY_SVG}</button></div>`;
+  }
+
+  function setCodeBlockSize(preEl, pt) {
+    if (!preEl) return;
+    const size = pt || '9pt';
+    const wrap = preEl.closest('.clyde-code-wrap');
+    if (wrap) {
+      wrap.dataset.size = size;
+      const sizeSel = wrap.querySelector('.clyde-code-size');
+      if (sizeSel) {
+        if (![...sizeSel.options].some(o => o.value === size)) {
+          const opt = document.createElement('option');
+          opt.value = size; opt.textContent = size.replace('pt', ' pt');
+          sizeSel.appendChild(opt);
+        }
+        sizeSel.value = size;
+        [...sizeSel.options].forEach(o => { o.selected = (o.value === size); });
+      }
+    }
+    preEl.style.fontSize = size;
+  }
+
   function hydrateCodeBlocks() {
     writeEditor.querySelectorAll('.clyde-code-wrap').forEach(wrap => {
       const lang = wrap.dataset.lang || 'auto';
+      const size = wrap.dataset.size || wrap.querySelector('.clyde-code-pre')?.style?.fontSize || '9pt';
+      wrap.dataset.size = size;
+      const head = wrap.querySelector('.clyde-code-head');
+      if (head && (!head.querySelector('.clyde-code-dots') || !head.querySelector('.clyde-code-actions') || !head.querySelector('.clyde-code-size'))) {
+        head.innerHTML = buildCodeHeadHtml(lang, size);
+      }
+      if (head) head.draggable = true;
+      const copyBtn = wrap.querySelector('.clyde-code-copy');
+      if (copyBtn && !copyBtn.querySelector('svg')) copyBtn.innerHTML = CODE_COPY_SVG;
       const sel = wrap.querySelector('.clyde-code-lang');
       if (sel) {
         sel.value = lang;
@@ -2167,6 +3367,7 @@
       if (pre) {
         pre.contentEditable = 'true';
         pre.spellcheck = false;
+        setCodeBlockSize(pre, size);
         highlightCodeBlock(pre);
       }
     });
@@ -2183,11 +3384,9 @@
       sample = sel.toString().replace(/\r\n?/g, '\n');
       sel.getRangeAt(0).deleteContents();
     } else {
-      sample = 'function hello(name) {\n  return `Bonjour ${name}`;\n}';
+      sample = '# Exemple\nfunction hello(name) {\n  return `Bonjour ${name}`;\n}';
     }
-    const langs = [['auto','Auto'],['js','JS / TS'],['py','Python'],['cs','C# / Java'],['html','HTML'],['css','CSS'],['sql','SQL'],['bash','Bash / PS'],['json','JSON']];
-    const opts = langs.map(([v, l]) => `<option value="${v}"${v === initialLang ? ' selected' : ''}>${l}</option>`).join('');
-    const html = `<div class="clyde-code-wrap" data-lang="${initialLang}"><div class="clyde-code-head" contenteditable="false"><select class="clyde-code-lang" title="Langage">${opts}</select><button type="button" class="clyde-code-copy">Copier</button></div><pre class="clyde-code-pre" contenteditable="true" spellcheck="false">${tokenizeCodeHtml(sample, initialLang)}</pre></div><p><br></p>`;
+    const html = `<div class="clyde-code-wrap" data-lang="${initialLang}" data-size="9pt"><div class="clyde-code-head" contenteditable="false">${buildCodeHeadHtml(initialLang, '9pt')}</div><pre class="clyde-code-pre" contenteditable="true" spellcheck="false" style="font-size:9pt">${tokenizeCodeHtml(sample, initialLang)}</pre></div><p><br></p>`;
 
     const blk = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('h1,h2,h3,p,blockquote');
     if (blk && writeEditor.contains(blk) && !blk.textContent.trim()) {
@@ -2225,8 +3424,231 @@
         pushHistorySnapshot(true);
         writeEditor.dispatchEvent(new Event('input'));
       }
+      return;
+    }
+    const sizeSel = e.target.closest?.('.clyde-code-size');
+    if (sizeSel) {
+      const wrap = sizeSel.closest('.clyde-code-wrap');
+      const pre = wrap?.querySelector('.clyde-code-pre');
+      if (pre) {
+        setCodeBlockSize(pre, sizeSel.value);
+        paginatePages();
+        pushHistorySnapshot(true);
+        writeEditor.dispatchEvent(new Event('input'));
+        pre.focus();
+      }
     }
   });
+
+  const ATTN_ICON_SVG = '<svg viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>';
+
+  function insertAttentionIcon() {
+    focusWriteEditor();
+    document.execCommand('insertHTML', false, `<span class="clyde-attn-badge" contenteditable="false" draggable="true" title="Attention">${ATTN_ICON_SVG}</span>&nbsp;`);
+    hydrateInlineChips();
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+  }
+
+  function createAttentionBoxEl() {
+    const box = document.createElement('div');
+    box.className = 'clyde-callout callout-warn';
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'clyde-callout-title';
+    iconSpan.contentEditable = 'false';
+    iconSpan.innerHTML = ATTN_ICON_SVG;
+    box.appendChild(iconSpan);
+    return { box, iconSpan };
+  }
+
+  function focusInsideAttentionBox(box, iconSpan, firstMoved = null) {
+    const sel = window.getSelection();
+    if (!sel) return;
+    if (firstMoved) {
+      placeCaretBeforeMovedNode(firstMoved, box);
+      return;
+    }
+    [...box.childNodes].forEach(ch => { if (ch !== iconSpan) ch.remove(); });
+    const zw = document.createTextNode('\u200B');
+    box.appendChild(zw);
+    const r = document.createRange();
+    r.setStart(zw, 1);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+
+  function normalizeCalloutContent(callout) {
+    if (!callout || !callout.isConnected) return;
+    const sel = window.getSelection();
+    const walker = document.createTreeWalker(callout, NodeFilter.SHOW_TEXT);
+    let t;
+    while ((t = walker.nextNode())) {
+      if (t.nodeValue.includes('\u200B')) {
+        const clean = t.nodeValue.replace(/\u200B/g, '');
+        if (clean.length > 0) {
+          const isCur = sel && sel.rangeCount && sel.getRangeAt(0).startContainer === t;
+          const oldOff = isCur ? sel.getRangeAt(0).startOffset : 0;
+          const removedBefore = isCur ? (t.nodeValue.slice(0, oldOff).match(/\u200B/g) || []).length : 0;
+          t.nodeValue = clean;
+          if (isCur) {
+            const nr = document.createRange();
+            nr.setStart(t, Math.max(0, Math.min(clean.length, oldOff - removedBefore)));
+            nr.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(nr);
+          }
+        }
+      }
+    }
+    while (callout.lastChild?.nodeName === 'BR') {
+      const prev = callout.lastChild.previousSibling;
+      if (!prev || prev.nodeName === 'BR' || prev.classList?.contains('clyde-callout-title')) break;
+      if (prev.nodeType === Node.TEXT_NODE && !prev.nodeValue.replace(/[\u200B\s]/g, '')) break;
+      callout.lastChild.remove();
+    }
+  }
+
+  function insertAttentionCallout() {
+    const sel = window.getSelection();
+    const hadSel = !!(sel && sel.rangeCount && writeEditor.contains(sel.getRangeAt(0).startContainer));
+    focusWriteEditor();
+    if (!hadSel && lastWriteRange && writeEditor.contains(lastWriteRange.startContainer)) {
+      const s = window.getSelection();
+      s.removeAllRanges();
+      s.addRange(lastWriteRange);
+    }
+    const curSel = window.getSelection();
+    const range = curSel && curSel.rangeCount ? curSel.getRangeAt(0) : null;
+    const host = range ? (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement) : null;
+    const blk = range && writeEditor.contains(range.startContainer) ? getTopBlockInPage(range.startContainer) : null;
+    if (!blk || host?.closest?.('.clyde-code-pre, pre, code, .clyde-callout')) {
+      const { box, iconSpan } = createAttentionBoxEl();
+      const page = getActivePage();
+      if (page) {
+        page.appendChild(box);
+        const p = document.createElement('p');
+        p.innerHTML = '<br>';
+        box.after(p);
+        focusInsideAttentionBox(box, iconSpan);
+      }
+      paginatePages();
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+      playSound('script');
+      return;
+    }
+    pushHistorySnapshot(true);
+    const { box, iconSpan } = createAttentionBoxEl();
+    let firstMoved = null;
+    if (isBlankEditorBlock(blk)) {
+      blk.replaceWith(box);
+    } else if (['P', 'DIV', 'H1', 'H2', 'H3'].includes(blk.tagName) && !blk.className) {
+      const tailRange = document.createRange();
+      tailRange.setStart(range.startContainer, range.startOffset);
+      tailRange.setEnd(blk, blk.childNodes.length);
+      const tailFrag = tailRange.extractContents();
+      if (tailFrag.firstChild?.nodeType === Node.TEXT_NODE) {
+        tailFrag.firstChild.nodeValue = tailFrag.firstChild.nodeValue.replace(/^[\u200B\s\u00A0]+/, '');
+        if (!tailFrag.firstChild.nodeValue) tailFrag.firstChild.remove();
+      }
+      while (tailFrag.lastChild && (tailFrag.lastChild.nodeName === 'BR' || (tailFrag.lastChild.nodeType === Node.TEXT_NODE && !tailFrag.lastChild.nodeValue.replace(/[\u200B\s\u00A0]/g, '')))) {
+        tailFrag.lastChild.remove();
+      }
+      const hasHead = !!(blk.textContent.replace(/[\u200B\s\u00A0]/g, '') || blk.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+      const hasTail = !!(tailFrag.textContent.replace(/[\u200B\s\u00A0]/g, '') || tailFrag.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+      if (hasTail) {
+        firstMoved = tailFrag.firstChild;
+        box.appendChild(tailFrag);
+      }
+      if (hasHead) blk.after(box);
+      else blk.replaceWith(box);
+    } else {
+      blk.after(box);
+    }
+    if (!box.nextElementSibling) {
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      box.after(p);
+    }
+    focusInsideAttentionBox(box, iconSpan, firstMoved);
+    paginatePages();
+    updateWriteMetrics();
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+    playSound('script');
+  }
+
+  function replaceRangeWithAttnBox(textNode, start, end) {
+    const blk = getTopBlockInPage(textNode);
+    const host = textNode.parentElement;
+    if (!blk || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(blk.tagName) || blk.className || host?.closest?.('td, th, li, .clyde-formula-box, .clyde-check-row, .clyde-callout')) {
+      replaceRangeWithAttnBadge(textNode, start, end);
+      return;
+    }
+    pushHistorySnapshot(true);
+    const tailRange = document.createRange();
+    tailRange.setStart(textNode, end);
+    tailRange.setEnd(blk, blk.childNodes.length);
+    const tailFrag = tailRange.extractContents();
+    if (tailFrag.firstChild?.nodeType === Node.TEXT_NODE) {
+      tailFrag.firstChild.nodeValue = tailFrag.firstChild.nodeValue.replace(/^[\u200B\s\u00A0]+/, '');
+      if (!tailFrag.firstChild.nodeValue) tailFrag.firstChild.remove();
+    }
+    while (tailFrag.lastChild && (tailFrag.lastChild.nodeName === 'BR' || (tailFrag.lastChild.nodeType === Node.TEXT_NODE && !tailFrag.lastChild.nodeValue.replace(/[\u200B]/g, '')))) {
+      tailFrag.lastChild.remove();
+    }
+
+    const delRange = document.createRange();
+    delRange.setStart(textNode, start);
+    delRange.setEnd(textNode, Math.min(end, textNode.length));
+    delRange.deleteContents();
+
+    while (blk.lastChild && (blk.lastChild.nodeName === 'BR' || (blk.lastChild.nodeType === Node.TEXT_NODE && !blk.lastChild.nodeValue.replace(/[\u200B\s\u00A0]/g, '')))) {
+      blk.lastChild.remove();
+    }
+    const hasHead = !!(blk.textContent.replace(/[\u200B\s\u00A0]/g, '') || blk.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+
+    const { box, iconSpan } = createAttentionBoxEl();
+    const hasTail = !!(tailFrag.textContent.replace(/[\u200B\s\u00A0]/g, '') || tailFrag.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+    let firstMoved = null;
+    if (hasTail) {
+      firstMoved = tailFrag.firstChild;
+      box.appendChild(tailFrag);
+    }
+
+    if (hasHead) blk.after(box);
+    else blk.replaceWith(box);
+
+    if (!box.nextElementSibling) {
+      const p = document.createElement('p');
+      p.innerHTML = '<br>';
+      box.after(p);
+    }
+    focusInsideAttentionBox(box, iconSpan, firstMoved);
+  }
+
+  function replaceRangeWithAttnBadge(textNode, start, end) {
+    const full = textNode.textContent;
+    const frag = document.createDocumentFragment();
+    if (start > 0) frag.appendChild(document.createTextNode(full.slice(0, start)));
+    const badge = document.createElement('span');
+    badge.className = 'clyde-attn-badge';
+    badge.contentEditable = 'false';
+    badge.draggable = true;
+    badge.title = 'Attention';
+    badge.innerHTML = ATTN_ICON_SVG;
+    frag.appendChild(badge);
+    const after = document.createTextNode('\u00A0' + full.slice(end));
+    frag.appendChild(after);
+    textNode.parentNode.replaceChild(frag, textNode);
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.setStart(after, 1);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
 
   function insertFormulaBox() {
     focusWriteEditor();
@@ -2256,6 +3678,8 @@
     { label: 'Sommaire auto', hint: 'TOC', kw: 'sommaire table matieres toc', run: insertTableOfContents },
     { label: 'Encadré Formule', hint: '∑ Math', kw: 'formule equation math science', run: insertFormulaBox },
     { label: 'Checklist interactive', hint: '☑ Tâche', kw: 'checklist todo tache', run: insertChecklistRow },
+    { label: 'Attention (case 9pt)', hint: '⚠ Case', kw: 'attention warning alerte danger case encadre', run: insertAttentionCallout },
+    { label: 'Icône Attention seule', hint: '⚠', kw: 'icone logo attention warning alerte', run: insertAttentionIcon },
     { label: 'Encadré Note', hint: '❝ Callout', kw: 'encadre note callout info', run: insertCalloutBlock },
     { label: 'Titre 1', hint: 'H1', kw: 'titre1 h1 heading', run: () => document.execCommand('formatBlock', false, '<H1>') },
     { label: 'Titre 2', hint: 'H2', kw: 'titre2 h2 heading', run: () => document.execCommand('formatBlock', false, '<H2>') },
@@ -2264,7 +3688,7 @@
     { label: 'Insérer une image', hint: '🖼', kw: 'image photo', run: () => triggerImagePicker('write') },
     { label: 'Bloc de code', hint: '</>', kw: 'code pre syntaxe programme', run: () => insertCodeBlock() },
     { label: 'Date du jour', hint: 'Aujourd’hui', kw: 'date jour', run: () => document.execCommand('insertText', false, new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) },
-    { label: 'Séparateur', hint: '—', kw: 'separateur ligne hr', run: () => document.execCommand('insertHorizontalRule', false, null) }
+    { label: 'Séparateur', hint: '---', kw: 'separateur ligne hr diviseur', run: () => insertHorizontalDivider() }
   ];
 
   function checkSlashTrigger() {
@@ -2311,11 +3735,13 @@
     const anchorEl = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
     const codePre = e.target.closest?.('.clyde-code-pre') || anchorEl?.closest?.('.clyde-code-pre');
     if (codePre) highlightCodeBlock(codePre);
-    handleSmartScripts(writeEditor);
+    const inCalloutEl = e.target.closest?.('.clyde-callout') || anchorEl?.closest?.('.clyde-callout');
+    if (inCalloutEl) normalizeCalloutContent(inCalloutEl);
+    const smartConverted = handleSmartScripts(writeEditor, e.inputType || '');
     checkSlashTrigger();
     paginatePages();
     updateWriteMetrics();
-    const isWordBoundary = e.inputType === 'insertParagraph' || e.inputType === 'insertFromPaste' ||
+    const isWordBoundary = !!smartConverted || e.inputType === 'insertParagraph' || e.inputType === 'insertFromPaste' ||
       (e.data && /[\s.,;!?\n]/.test(e.data));
     pushHistorySnapshot(!!isWordBoundary);
     const item = items.find(i => i.id === activeId);
@@ -2326,32 +3752,187 @@
     scheduleSave(() => { writeSavePill.textContent = 'Enregistré'; });
   });
 
-  function handleSmartScripts(targetEl) {
+  function ensureEditableParagraphAfterHr(hr) {
+    let next = hr.nextElementSibling;
+    if (!next || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(next.tagName) || next.className) {
+      next = document.createElement('p');
+      next.innerHTML = '<br>';
+      hr.after(next);
+    }
+    placeCaretAtStart(next);
+    return next;
+  }
+
+  function insertHorizontalDivider() {
     const sel = window.getSelection();
-    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    const hadSel = !!(sel && sel.rangeCount && writeEditor.contains(sel.getRangeAt(0).startContainer));
+    focusWriteEditor();
+    if (!hadSel && lastWriteRange && writeEditor.contains(lastWriteRange.startContainer)) {
+      const s = window.getSelection();
+      s.removeAllRanges();
+      s.addRange(lastWriteRange);
+    }
+    const curSel = window.getSelection();
+    if (!curSel || !curSel.rangeCount || !writeEditor.contains(curSel.getRangeAt(0).startContainer)) return;
+    const range = curSel.getRangeAt(0);
+    const host = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    if (host?.closest('.clyde-code-pre, pre, code')) return;
+    const blk = getTopBlockInPage(range.startContainer);
+    if (!blk) {
+      document.execCommand('insertHorizontalRule', false, null);
+      paginatePages();
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+      playSound('script');
+      return;
+    }
+    const hr = document.createElement('hr');
+    if (isBlankEditorBlock(blk)) {
+      blk.replaceWith(hr);
+    } else if (['P', 'DIV', 'H1', 'H2', 'H3'].includes(blk.tagName) && !blk.className) {
+      const tailRange = document.createRange();
+      tailRange.setStart(range.startContainer, range.startOffset);
+      tailRange.setEnd(blk, blk.childNodes.length);
+      const tailFrag = tailRange.extractContents();
+      const tailTmp = document.createElement('p');
+      tailTmp.appendChild(tailFrag);
+      const hasTail = !!(tailTmp.textContent.replace(/\u200B/g, '').trim() || tailTmp.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+      const blkHasHead = !!(blk.textContent.replace(/\u200B/g, '').trim() || blk.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+      if (!blkHasHead) {
+        blk.replaceWith(hr);
+      } else {
+        blk.after(hr);
+      }
+      if (hasTail) hr.after(tailTmp);
+    } else {
+      blk.after(hr);
+    }
+    ensureEditableParagraphAfterHr(hr);
+    paginatePages();
+    updateWriteMetrics();
+    pushHistorySnapshot(true);
+    writeEditor.dispatchEvent(new Event('input'));
+    playSound('script');
+  }
+
+  function convertTripleDashToHr(textNode, caretOffset) {
+    if (!textNode || textNode.nodeType !== Node.TEXT_NODE || !writeEditor.contains(textNode)) return false;
+    const host = textNode.parentElement;
+    if (!host || host.closest('sub, sup, pre, code, .clyde-code-pre, .clyde-ascii, .clyde-attn-badge, .clyde-def-chip, .clyde-tag, .clyde-formula-box, .clyde-callout, .clyde-check-row, td, th, li')) return false;
+    const before = textNode.textContent.slice(0, caretOffset);
+    const after = textNode.textContent.slice(caretOffset);
+    if (!/^[\s\u00A0\u200B]*---[\s\u00A0]*$/.test(before)) return false;
+    if (after.replace(/[\s\u00A0\u200B]/g, '').length > 0) return false;
+
+    const blk = getTopBlockInPage(textNode);
+    if (!blk || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(blk.tagName) || blk.className) return false;
+
+    const hasMediaOrChip = !!blk.querySelector('img,table,hr,pre,details,.clyde-def-chip,.clyde-tag,.clyde-attn-badge');
+    const wholeBlkNorm = blk.textContent.replace(/[\s\u00A0\u200B]/g, '');
+    if (wholeBlkNorm === '---' && !hasMediaOrChip) {
+      pushHistorySnapshot(true);
+      const hr = document.createElement('hr');
+      blk.replaceWith(hr);
+      ensureEditableParagraphAfterHr(hr);
+      return true;
+    }
+
+    if (textNode.parentElement === blk) {
+      let prev = textNode.previousSibling;
+      while (prev && prev.nodeType === Node.TEXT_NODE && !prev.nodeValue.replace(/[\s\u00A0\u200B]/g, '')) {
+        prev = prev.previousSibling;
+      }
+      if (prev && prev.nodeName === 'BR') {
+        pushHistorySnapshot(true);
+        const tailNodes = [];
+        let cur = textNode.nextSibling;
+        while (cur) {
+          const nxt = cur.nextSibling;
+          tailNodes.push(cur);
+          cur.remove();
+          cur = nxt;
+        }
+        while (textNode.previousSibling && textNode.previousSibling !== prev) {
+          textNode.previousSibling.remove();
+        }
+        prev.remove();
+        textNode.remove();
+        while (tailNodes.length && tailNodes[0].nodeName === 'BR') tailNodes.shift();
+
+        const hr = document.createElement('hr');
+        blk.after(hr);
+        const tailP = document.createElement('p');
+        tailNodes.forEach(n => tailP.appendChild(n));
+        const hasTail = !!(tailP.textContent.replace(/[\s\u00A0\u200B]/g, '').trim() || tailP.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+        if (hasTail) {
+          hr.after(tailP);
+          placeCaretAtStart(tailP);
+        } else {
+          ensureEditableParagraphAfterHr(hr);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function handleSmartScripts(targetEl, inputType = '') {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return false;
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
-    if (node.nodeType !== Node.TEXT_NODE || !targetEl.contains(node)) return;
-    if (node.parentElement && node.parentElement.closest('sub, sup, pre, code, .clyde-code-pre')) return;
+    if (node.nodeType !== Node.TEXT_NODE || !targetEl.contains(node)) return false;
+    if (node.parentElement && node.parentElement.closest('sub, sup, pre, code, .clyde-code-pre, .clyde-attn-badge, .clyde-callout')) return false;
+
+    if (!inputType || !inputType.startsWith('delete')) {
+      if (convertTripleDashToHr(node, range.startOffset)) {
+        playSound('script');
+        return true;
+      }
+      const beforeAttn = node.textContent.slice(0, range.startOffset);
+      const attnColon = beforeAttn.match(/(?:^|[\s\u00A0])(attention)\s*(:)$/i);
+      if (attnColon) {
+        replaceRangeWithAttnBox(node, beforeAttn.toLowerCase().lastIndexOf('attention'), range.startOffset);
+        playSound('script');
+        return true;
+      }
+      const inBlk = getTopBlockInPage(node);
+      let atLineStart = !node.previousSibling || node.previousSibling.nodeName === 'BR';
+      if (!atLineStart && inBlk && inBlk.contains(node)) {
+        const lr = document.createRange();
+        lr.setStart(inBlk, 0);
+        lr.setEnd(node, 0);
+        if (!lr.toString().replace(/[\s\u00A0\u200B\n]/g, '') && !lr.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge')) {
+          atLineStart = true;
+        }
+      }
+      if (atLineStart && /^[\s\u00A0\u200B]*(attention)[\s\u00A0]$/i.test(beforeAttn)) {
+        replaceRangeWithAttnBox(node, 0, range.startOffset);
+        playSound('script');
+        return true;
+      }
+    }
 
     const before = node.textContent.slice(0, range.startOffset);
     const braced = before.match(/([_^])\{([^}]+)\}$/);
     if (braced) {
       replaceScript(node, range.startOffset - braced[0].length, range.startOffset, braced[1] === '_' ? 'sub' : 'sup', braced[2], '');
       playSound('script');
-      return;
+      return true;
     }
     const chem = before.match(/([_^])(\d+)([A-Za-z])$/);
     if (chem) {
       replaceScript(node, range.startOffset - chem[0].length, range.startOffset, chem[1] === '_' ? 'sub' : 'sup', chem[2], chem[3]);
       playSound('script');
-      return;
+      return true;
     }
     const simple = before.match(/([_^])([A-Za-z0-9+\-]+)([\s.,;!?)])$/);
     if (simple) {
       replaceScript(node, range.startOffset - simple[0].length, range.startOffset, simple[1] === '_' ? 'sub' : 'sup', simple[2], simple[3]);
       playSound('script');
+      return true;
     }
+    return false;
   }
 
   function replaceScript(textNode, start, end, tag, inner, trailing) {
@@ -2388,9 +3969,23 @@
       try { b.classList.toggle('active', document.queryCommandState(cmd)); } catch {}
     });
     try {
+      const sel = window.getSelection();
+      const anchorEl = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
+      const codePre = anchorEl?.closest?.('.clyde-code-pre');
+      const warnCallout = anchorEl?.closest?.('.clyde-callout.callout-warn');
+      const fsSel = document.getElementById('fontSizeSelect');
+      if (codePre && fsSel) {
+        const curSize = codePre.closest('.clyde-code-wrap')?.dataset?.size || codePre.style.fontSize || '9pt';
+        if ([...fsSel.options].some(o => o.value === curSize)) fsSel.value = curSize;
+      } else if (warnCallout && fsSel) {
+        const sizedAncestor = anchorEl?.closest?.('[style*="font-size"], font[size]');
+        if (!sizedAncestor || !warnCallout.contains(sizedAncestor)) {
+          if ([...fsSel.options].some(o => o.value === '9pt')) fsSel.value = '9pt';
+        }
+      }
       const blk = (document.queryCommandValue('formatBlock') || 'p').toUpperCase().replace(/[<>]/g, '');
-      const sel = document.getElementById('blockSelect');
-      if (sel && [...sel.options].some(o => o.value === blk)) sel.value = blk;
+      const selBlk = document.getElementById('blockSelect');
+      if (selBlk && [...selBlk.options].some(o => o.value === blk)) selBlk.value = blk;
     } catch {}
   }
 
@@ -2424,7 +4019,7 @@
   document.getElementById('btnWriteCallout').addEventListener('click', insertCalloutBlock);
   document.getElementById('btnWriteCode')?.addEventListener('click', () => insertCodeBlock());
   document.getElementById('btnWriteImage').addEventListener('click', () => triggerImagePicker('write'));
-  document.getElementById('btnWriteHr').addEventListener('click', () => { focusWriteEditor(); document.execCommand('insertHorizontalRule', false, null); });
+  document.getElementById('btnWriteHr').addEventListener('click', () => insertHorizontalDivider());
   document.getElementById('btnWriteTable').addEventListener('click', () => {
     focusWriteEditor();
     document.execCommand('insertHTML', false, '<table><thead><tr><th>Colonne 1</th><th>Colonne 2</th></tr></thead><tbody><tr><td>Texte</td><td>Texte</td></tr></tbody></table><p><br></p>');
@@ -2454,6 +4049,9 @@
         return `\n\`\`\`${lang}\n${extractCodeText(pre).replace(/\n$/, '')}\n\`\`\`\n\n`;
       }
       if (node.classList?.contains('clyde-code-head')) return '';
+      if (node.classList?.contains('clyde-attn-badge')) return '⚠ ';
+      if (node.classList?.contains('clyde-callout-title')) return '⚠ ';
+      if (node.classList?.contains('clyde-callout')) return `> ${[...node.childNodes].map(walk).join('').trim()}\n\n`;
       const inner = [...node.childNodes].map(walk).join('');
       const tag = node.tagName;
       if (tag === 'PRE') return `\n\`\`\`\n${extractCodeText(node).replace(/\n$/, '')}\n\`\`\`\n\n`;
@@ -2489,13 +4087,38 @@
     const pg = getCurrentPageConfig();
     postNative({ action: 'exportDocx', name: writeTitle.value, html: getWriteHtml(), orientation: pg.orient });
   });
+  function quickSaveWrite(forceSaveAs = false) {
+    const item = items.find(i => i.id === activeId);
+    const html = getWriteHtml();
+    if (item) {
+      item.title = writeTitle.value.trim() || item.title || 'Sans titre';
+      item.content = html;
+      item.updatedAt = Date.now();
+      persistNow();
+      writeSavePill.textContent = 'Enregistré';
+    }
+    postNative({
+      action: 'saveFile',
+      docId: item?.id || '',
+      path: (!forceSaveAs && item?.filePath) ? item.filePath : '',
+      saveAs: !!forceSaveAs,
+      name: writeTitle.value,
+      content: html,
+      ext: '.clyde'
+    });
+  }
+
+  document.getElementById('expQuickSave')?.addEventListener('click', () => {
+    exportPopover.classList.remove('open');
+    quickSaveWrite(false);
+  });
   document.getElementById('expClyde').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    postNative({ action: 'saveFile', name: writeTitle.value, content: getWriteHtml(), ext: '.clyde' });
+    quickSaveWrite(true);
   });
   document.getElementById('expHtml').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    const codeCss = `.clyde-code-wrap{margin:10px 0;border-radius:10px;overflow:hidden;background:#141418;border:1px solid #2e2e36}.clyde-code-head{display:flex;justify-content:space-between;padding:5px 10px;background:#1d1d24;color:#a7a4b5;font-size:11px}.clyde-code-head button{display:none}.clyde-code-head select{background:transparent;border:none;color:inherit}.clyde-code-pre{margin:0;padding:10px 14px;color:#e8e6f0;font-family:Consolas,monospace;font-size:9pt;line-height:1.45;overflow-x:auto}.tok-kw{color:#c084fc}.tok-str{color:#86efac}.tok-num{color:#fb923c}.tok-fn{color:#60a5fa}.tok-type{color:#facc15}.tok-tag{color:#f472b6}.tok-attr{color:#7dd3fc}.tok-prop{color:#38bdf8}.tok-var{color:#fca5a5}.tok-cm{color:#71717a;font-style:italic}.tok-op{color:#a1a1aa}`;
+    const codeCss = `.clyde-code-wrap{margin:10px 0;border-radius:10px;overflow:hidden;background:#141418;border:1px solid #2e2e36}.clyde-code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:#1d1d24;color:#a7a4b5;font-size:11px}.clyde-code-dots{display:inline-flex;gap:5px}.clyde-code-dots span{width:9px;height:9px;border-radius:50%;display:inline-block}.clyde-dot-r{background:#ff5f57}.clyde-dot-y{background:#febc2e}.clyde-dot-g{background:#28c840}.clyde-code-head button{display:none}.clyde-code-head select{background:transparent;border:none;color:inherit}.clyde-code-pre{margin:0;padding:10px 14px;color:#e8e6f0;font-family:Consolas,monospace;font-size:9pt;line-height:1.45;overflow-x:auto}.tok-kw{color:#c084fc}.tok-str{color:#86efac}.tok-num{color:#fb923c}.tok-fn{color:#60a5fa}.tok-type{color:#facc15}.tok-tag{color:#f472b6}.tok-attr{color:#7dd3fc}.tok-prop{color:#38bdf8}.tok-var{color:#fca5a5}.tok-cm{color:#9c9ca8;opacity:.74;font-style:italic}.tok-op{color:#a1a1aa}`;
     const standalone = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(writeTitle.value)}</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;line-height:1.35;color:#1c1c1a;padding:0 20px}sub,sup{font-size:.74em}${codeCss}</style></head><body>${getWriteHtml()}</body></html>`;
     postNative({ action: 'saveFile', name: writeTitle.value, content: standalone, ext: '.html' });
   });
@@ -2509,16 +4132,14 @@
   });
 
   document.getElementById('btnWritePdf').addEventListener('click', () => {
-    const item = items.find(i => i.id === activeId);
-    const pg = item?.pageConfig || { orient: 'portrait', mTop: 20, mBottom: 20, mLeft: 22, mRight: 22 };
+    clearMultiSelection();
+    hideImgFloatBar();
+    const pg = getCurrentPageConfig();
     postNative({
       action: 'exportPdf',
       name: writeTitle.value,
-      orientation: pg.orient,
-      mTop: (pg.mTop ?? 20) / 25.4,
-      mBottom: (pg.mBottom ?? 20) / 25.4,
-      mLeft: (pg.mLeft ?? 22) / 25.4,
-      mRight: (pg.mRight ?? 22) / 25.4
+      fmt: pg.fmt || 'a4',
+      orientation: pg.orient || 'portrait'
     });
   });
   document.getElementById('btnWriteLock').addEventListener('click', () => openLockModal('encrypt', null, 'Chiffrer le document (AES-256-GCM)'));
@@ -2537,6 +4158,17 @@
     pushHistorySnapshot(true);
   });
   function applyFontSizePt(pt) {
+    const selBefore = window.getSelection();
+    const anchorEl = selBefore?.anchorNode ? (selBefore.anchorNode.nodeType === 1 ? selBefore.anchorNode : selBefore.anchorNode.parentElement) : null;
+    const activePre = document.activeElement?.closest?.('.clyde-code-pre') || anchorEl?.closest?.('.clyde-code-pre');
+    if (activePre && writeEditor.contains(activePre)) {
+      setCodeBlockSize(activePre, pt);
+      paginatePages();
+      pushHistorySnapshot(true);
+      writeEditor.dispatchEvent(new Event('input'));
+      activePre.focus();
+      return;
+    }
     focusWriteEditor();
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return;
@@ -2676,14 +4308,21 @@
     const c = getCurrentPageConfig(cfg);
     const wantsSplit = c.orient === 'landscape-split';
     const hasSplit = !!writeEditor.querySelector('.clyde-split-divider');
+    const hasHalfCard = !!writeEditor.querySelector('.clyde-half-card');
     const layoutSel = document.getElementById('pageLayoutSelect');
     if (layoutSel) layoutSel.value = c.orient || 'portrait';
+    const splitBtn = document.getElementById('btnSplitDistinct');
+    if (splitBtn) {
+      splitBtn.style.display = wantsSplit ? 'inline-flex' : 'none';
+      const distinctOn = c.splitDistinct !== false;
+      splitBtn.classList.toggle('on', distinctOn);
+    }
     const lhSel = document.getElementById('lineHeightSelect');
     if (lhSel) lhSel.value = c.lineHeight || '1.15';
     const psSel = document.getElementById('paraSpacingSelect');
     if (psSel) psSel.value = c.paraSpacing || '0pt';
 
-    if (wantsSplit !== hasSplit) {
+    if (wantsSplit !== hasSplit || (wantsSplit && !hasHalfCard)) {
       const wasFocused = writeEditor.contains(document.activeElement);
       const pos = wasFocused ? getCaretPosInfo() : null;
       const html = getWriteHtml();
@@ -2708,6 +4347,14 @@
     showToast(`Mise en page : ${label}`);
   }
   document.getElementById('pageLayoutSelect')?.addEventListener('change', (e) => setQuickOrient(e.target.value));
+  document.getElementById('btnSplitDistinct')?.addEventListener('click', () => {
+    const cur = getCurrentPageConfig();
+    const cfg = getCurrentPageConfig({ splitDistinct: cur.splitDistinct === false });
+    const item = items.find(i => i.id === activeId);
+    if (item) { item.pageConfig = cfg; scheduleSave(); }
+    applyPageConfig(cfg);
+    showToast(cfg.splitDistinct ? '2 pages visuellement séparées' : 'Feuille pliée continue');
+  });
   document.querySelectorAll('[data-mpreset]').forEach(btn => {
     btn.addEventListener('click', () => {
       const v = btn.dataset.mpreset;
@@ -2717,10 +4364,18 @@
       document.getElementById('pgMRight').value = v;
     });
   });
+  const pgOrientEl = document.getElementById('pgOrient');
+  const pgSplitRowEl = document.getElementById('pgSplitRow');
+  pgOrientEl?.addEventListener('change', () => {
+    if (pgSplitRowEl) pgSplitRowEl.style.display = pgOrientEl.value === 'landscape-split' ? 'flex' : 'none';
+  });
   document.getElementById('btnPageSetup').addEventListener('click', () => {
     const c = getCurrentPageConfig();
     document.getElementById('pgFormat').value = c.fmt || 'a4';
     document.getElementById('pgOrient').value = c.orient || 'portrait';
+    const pgSplitSel = document.getElementById('pgSplitDistinct');
+    if (pgSplitSel) pgSplitSel.value = c.splitDistinct === false ? 'fold' : 'distinct';
+    if (pgSplitRowEl) pgSplitRowEl.style.display = (c.orient === 'landscape-split') ? 'flex' : 'none';
     document.getElementById('pgMTop').value = c.mTop ?? 20;
     document.getElementById('pgMBottom').value = c.mBottom ?? 20;
     document.getElementById('pgMLeft').value = c.mLeft ?? 22;
@@ -2733,6 +4388,7 @@
     const cfg = getCurrentPageConfig({
       fmt: document.getElementById('pgFormat').value,
       orient: document.getElementById('pgOrient').value,
+      splitDistinct: (document.getElementById('pgSplitDistinct')?.value || 'distinct') === 'distinct',
       mTop: clampM('pgMTop'),
       mBottom: clampM('pgMBottom'),
       mLeft: clampM('pgMLeft'),
@@ -3053,6 +4709,10 @@
       ctxMenu.classList.remove('open');
       slashMenu.classList.remove('open');
       hideImgFloatBar();
+      clearMultiSelection();
+    } else if (e.altKey && !e.ctrlKey && !e.shiftKey && inWrite && (inWritePage || selectedBlocks.length > 0) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      moveBlockGroup(e.key === 'ArrowUp' ? -1 : 1);
     } else if (e.ctrlKey && key === 'z' && inSheet) {
       e.preventDefault(); window.ClydeSheet.undo();
     } else if (e.ctrlKey && key === 'y' && inSheet) {
@@ -3061,6 +4721,10 @@
       e.preventDefault();
       if (e.shiftKey) performRedo();
       else performUndo();
+    } else if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 'a' && inWrite && inCodePre) {
+      e.preventDefault();
+      const cp = document.activeElement?.closest?.('.clyde-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-code-pre');
+      selectCodeBlockAll(cp);
     } else if (e.ctrlKey && key === 'y' && inWrite && inWritePage) {
       e.preventDefault();
       performRedo();
@@ -3088,7 +4752,7 @@
       document.execCommand('formatBlock', false, tag);
       updateWriteToolbarState();
       pushHistorySnapshot(true);
-    } else if (e.ctrlKey && (e.key === ']' || e.key === '[') && inWrite && inWritePage && !inCodePre) {
+    } else if (e.ctrlKey && (e.key === ']' || e.key === '[') && inWrite && inWritePage) {
       e.preventDefault();
       const sel = document.getElementById('fontSizeSelect');
       const nextIdx = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + (e.key === ']' ? 1 : -1)));
@@ -3100,8 +4764,8 @@
       e.preventDefault();
       findBar.classList.remove('hidden');
       document.getElementById('replaceInput').focus();
-    } else if (e.ctrlKey && key === 's' && inWrite) {
-      e.preventDefault(); postNative({ action: 'saveFile', name: writeTitle.value, content: getWriteHtml(), ext: '.clyde' });
+    } else if (e.ctrlKey && !e.shiftKey && !e.altKey && key === 's' && inWrite) {
+      e.preventDefault(); quickSaveWrite(false);
     } else if (e.ctrlKey && key === 'p' && inWrite) {
       e.preventDefault(); document.getElementById('btnWritePdf').click();
     } else if (e.ctrlKey && e.key === 'PageDown' && inWrite) {

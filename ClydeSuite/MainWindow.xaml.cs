@@ -201,7 +201,10 @@ public partial class MainWindow : Window
                     var content = root.TryGetProperty("content", out var cProp) ? cProp.GetString() ?? "" : "";
                     var name = root.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "Document" : "Document";
                     var ext = root.TryGetProperty("ext", out var eProp) ? eProp.GetString() ?? ".clyde" : ".clyde";
-                    await HandleSaveFileAsync(content, name, ext);
+                    var docId = root.TryGetProperty("docId", out var dProp) ? dProp.GetString() : null;
+                    var targetPath = root.TryGetProperty("path", out var pProp) ? pProp.GetString() : null;
+                    var saveAs = root.TryGetProperty("saveAs", out var saProp) && saProp.ValueKind == JsonValueKind.True;
+                    await HandleSaveFileAsync(content, name, ext, docId, targetPath, saveAs);
                     break;
 
                 case "saveEncrypted":
@@ -219,12 +222,9 @@ public partial class MainWindow : Window
 
                 case "exportPdf":
                     var pdfName = root.TryGetProperty("name", out var pnProp) ? pnProp.GetString() ?? "Document" : "Document";
+                    var pdfFmt = root.TryGetProperty("fmt", out var pfProp) ? pfProp.GetString() ?? "a4" : "a4";
                     var orientation = root.TryGetProperty("orientation", out var orProp) ? orProp.GetString() ?? "portrait" : "portrait";
-                    var mTop = root.TryGetProperty("mTop", out var mtProp) ? mtProp.GetDouble() : 0.78;
-                    var mBottom = root.TryGetProperty("mBottom", out var mbProp) ? mbProp.GetDouble() : 0.78;
-                    var mLeft = root.TryGetProperty("mLeft", out var mlProp) ? mlProp.GetDouble() : 0.78;
-                    var mRight = root.TryGetProperty("mRight", out var mrProp) ? mrProp.GetDouble() : 0.78;
-                    await HandleExportPdfAsync(pdfName, orientation, mTop, mBottom, mLeft, mRight);
+                    await HandleExportPdfAsync(pdfName, orientation, pdfFmt);
                     break;
 
                 case "exportXlsx":
@@ -333,26 +333,48 @@ public partial class MainWindow : Window
         }
 
         var text = File.ReadAllText(dlg.FileName, Encoding.UTF8);
-        PostToWeb(new { action = "fileOpened", name = docName, ext, content = text });
+        PostToWeb(new { action = "fileOpened", name = docName, ext, path = dlg.FileName, content = text });
         return Task.CompletedTask;
     }
 
-    private Task HandleSaveFileAsync(string content, string suggestedName, string defaultExt)
+    private Task HandleSaveFileAsync(string content, string suggestedName, string defaultExt, string? docId = null, string? targetPath = null, bool saveAs = false)
     {
+        if (!saveAs && !string.IsNullOrWhiteSpace(targetPath))
+        {
+            var dir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                var quickEncoding = Path.GetExtension(targetPath).Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                    ? new UTF8Encoding(true)
+                    : new UTF8Encoding(false);
+                File.WriteAllText(targetPath, content, quickEncoding);
+                PostToWeb(new { action = "fileSaved", docId, path = targetPath, quick = true });
+                return Task.CompletedTask;
+            }
+        }
+
         var dlg = new SaveFileDialog
         {
             Title = "Exporter / Enregistrer",
-            FileName = SanitizeFileName(suggestedName),
+            FileName = !string.IsNullOrWhiteSpace(targetPath)
+                ? Path.GetFileNameWithoutExtension(targetPath)
+                : SanitizeFileName(suggestedName),
             DefaultExt = defaultExt,
             Filter = "Document ClydeWrite (*.clyde)|*.clyde|Markdown (*.md)|*.md|Page HTML (*.html)|*.html|Tableau CSV (*.csv)|*.csv|Texte brut (*.txt)|*.txt"
         };
+        if (!string.IsNullOrWhiteSpace(targetPath))
+        {
+            var initDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(initDir) && Directory.Exists(initDir))
+                dlg.InitialDirectory = initDir;
+        }
         if (dlg.ShowDialog() == true)
         {
             var encoding = Path.GetExtension(dlg.FileName).Equals(".csv", StringComparison.OrdinalIgnoreCase)
                 ? new UTF8Encoding(true)
                 : new UTF8Encoding(false);
             File.WriteAllText(dlg.FileName, content, encoding);
-            PostToWeb(new { action = "fileSaved", path = dlg.FileName });
+            PostToWeb(new { action = "fileSaved", docId, path = dlg.FileName, quick = false });
         }
         return Task.CompletedTask;
     }
@@ -452,7 +474,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task HandleExportPdfAsync(string suggestedName, string orientation, double mTop, double mBottom, double mLeft, double mRight)
+    private async Task HandleExportPdfAsync(string suggestedName, string orientation, string format = "a4")
     {
         var dlg = new SaveFileDialog
         {
@@ -464,14 +486,26 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog() != true) return;
 
         var printSettings = WebView.CoreWebView2.Environment.CreatePrintSettings();
-        printSettings.ShouldPrintBackgrounds = false;
-        printSettings.Orientation = orientation.StartsWith("landscape", StringComparison.OrdinalIgnoreCase)
+        printSettings.ShouldPrintBackgrounds = true;
+        printSettings.ShouldPrintHeaderAndFooter = false;
+        printSettings.ScaleFactor = 1.0;
+
+        bool isLandscape = orientation.StartsWith("landscape", StringComparison.OrdinalIgnoreCase);
+        double pageW = format.Equals("letter", StringComparison.OrdinalIgnoreCase)
+            ? 8.5
+            : (format.Equals("wide", StringComparison.OrdinalIgnoreCase) ? 11.667 : 8.268);
+        double pageH = format.Equals("letter", StringComparison.OrdinalIgnoreCase) ? 11.0 : 11.693;
+
+        // WebView2 swaps PageWidth/PageHeight internally when Orientation is Landscape.
+        printSettings.Orientation = isLandscape
             ? CoreWebView2PrintOrientation.Landscape
             : CoreWebView2PrintOrientation.Portrait;
-        printSettings.MarginTop = Math.Clamp(mTop, 0.15, 2.5);
-        printSettings.MarginBottom = Math.Clamp(mBottom, 0.15, 2.5);
-        printSettings.MarginLeft = Math.Clamp(mLeft, 0.15, 2.5);
-        printSettings.MarginRight = Math.Clamp(mRight, 0.15, 2.5);
+        printSettings.PageWidth = pageW;
+        printSettings.PageHeight = pageH;
+        printSettings.MarginTop = 0.0;
+        printSettings.MarginBottom = 0.0;
+        printSettings.MarginLeft = 0.0;
+        printSettings.MarginRight = 0.0;
 
         var ok = await WebView.CoreWebView2.PrintToPdfAsync(dlg.FileName, printSettings);
         PostToWeb(new { action = "pdfExported", success = ok });
