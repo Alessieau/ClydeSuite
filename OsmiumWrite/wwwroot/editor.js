@@ -13,7 +13,7 @@
   const findInput = document.getElementById('findInput');
   const replaceInput = document.getElementById('replaceInput');
 
-  const STORAGE_KEY = 'clydewrite_docs_v1';
+  const STORAGE_KEY = 'osmiumwrite_docs_v1';
   let docs = [];
   let activeDocId = null;
   let currentFilter = 'all';
@@ -69,7 +69,7 @@
     if (!docs.length) {
       docs = [{
         id: 'doc_welcome',
-        title: 'Bienvenue dans ClydeWrite',
+        title: 'Bienvenue dans Osmium Write',
         content: editor.innerHTML,
         updatedAt: Date.now(),
         pinned: true
@@ -89,7 +89,7 @@
     activeDocId = doc.id;
     docTitleInput.value = doc.title;
     editor.innerHTML = doc.content;
-    postNative({ action: 'setTitle', title: `${doc.title} — ClydeWrite` });
+    postNative({ action: 'setTitle', title: `${doc.title} — Osmium Write` });
     updateMetrics();
     renderDocList();
     setSaveState('Enregistré');
@@ -101,7 +101,7 @@
     doc.title = docTitleInput.value.trim() || 'Document sans titre';
     doc.content = editor.innerHTML;
     doc.updatedAt = Date.now();
-    postNative({ action: 'setTitle', title: `${doc.title} — ClydeWrite` });
+    postNative({ action: 'setTitle', title: `${doc.title} — Osmium Write` });
   }
 
   function scheduleAutoSave() {

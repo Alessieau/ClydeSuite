@@ -6,16 +6,16 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <AssemblyName>ClydeSuite</AssemblyName>
-    <RootNamespace>ClydeSuite</RootNamespace>
-    <ApplicationIcon>Assets\clyde.ico</ApplicationIcon>
+    <AssemblyName>Osmium</AssemblyName>
+    <RootNamespace>Osmium</RootNamespace>
+    <ApplicationIcon>Assets\osmium.ico</ApplicationIcon>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\clyde.ico" />
+    <Resource Include="Assets\osmium.ico" />
   </ItemGroup>
 
   <ItemGroup>

@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClydeSuite</title>
+  <title>Osmium</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- Smooth Animated Hollow-to-Fill ASCII Splash Screen -->
   <div class="splash-screen" id="splashScreen">
     <div class="splash-ascii-wrap">
-      <pre class="splash-ascii-bg"> ████ █     █   █ ████  █████     ████ █   █ ███ █████ █████
-█     █      ▀▄▀  █   █ █        █     █   █  █    █   █    
-█     █       █   █   █ ████      ███  █   █  █    █   ████ 
-█     █       █   █   █ █            █ █   █  █    █   █    
- ████ █████   █   ████  █████    ████   ███  ███   █   █████</pre>
-      <pre class="splash-ascii-fg"> ████ █     █   █ ████  █████     ████ █   █ ███ █████ █████
-█     █      ▀▄▀  █   █ █        █     █   █  █    █   █    
-█     █       █   █   █ ████      ███  █   █  █    █   ████ 
-█     █       █   █   █ █            █ █   █  █    █   █    
- ████ █████   █   ████  █████    ████   ███  ███   █   █████</pre>
+      <pre class="splash-ascii-bg"> ███   ████ █▄ ▄█ ███ █   █ █▄ ▄█
+█   █ █     █ █ █  █  █   █ █ █ █
+█   █  ███  █   █  █  █   █ █   █
+█   █     █ █   █  █  █   █ █   █
+ ███  ████  █   █ ███  ███  █   █</pre>
+      <pre class="splash-ascii-fg"> ███   ████ █▄ ▄█ ███ █   █ █▄ ▄█
+█   █ █     █ █ █  █  █   █ █ █ █
+█   █  ███  █   █  █  █   █ █   █
+█   █     █ █   █  █  █   █ █   █
+ ███  ████  █   █ ███  ███  █   █</pre>
     </div>
     <div class="splash-subtitle">Suite Bureautique Native</div>
     <div class="splash-track"><div class="splash-fill"></div></div>
@@ -32,7 +32,7 @@
     <!-- Left Dock -->
     <aside class="sidebar" id="sidebar">
       <div class="brand-header">
-        <div class="brand-title" id="brandSecretBtn" title="ClydeSuite"><span class="brand-dot"></span> ClydeSuite</div>
+        <div class="brand-title" id="brandSecretBtn" title="Osmium"><span class="brand-dot"></span> Osmium</div>
       </div>
 
       <nav class="nav-pills">
@@ -42,15 +42,15 @@
         </button>
         <button class="nav-item tactile" data-view="write">
           <svg class="icon" style="color:var(--accent)" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-          ClydeWrite <span class="nav-badge" id="badgeWrite">0</span>
+          Osmium Write <span class="nav-badge" id="badgeWrite">0</span>
         </button>
         <button class="nav-item tactile" data-view="sheet">
           <svg class="icon" style="color:var(--green)" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
-          ClydeSheet <span class="nav-badge" id="badgeSheet">0</span>
+          Osmium Sheet <span class="nav-badge" id="badgeSheet">0</span>
         </button>
         <button class="nav-item tactile" data-view="slide">
           <svg class="icon" style="color:var(--blue)" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
-          ClydeSlide <span class="nav-badge" id="badgeSlide">0</span>
+          Osmium Slide <span class="nav-badge" id="badgeSlide">0</span>
         </button>
       </nav>
 
@@ -73,7 +73,7 @@
         <div class="hub-content">
           <div class="hub-header window-drag-zone">
             <div>
-              <div class="hub-date">CLYDESUITE • SUITE BUREAUTIQUE NATIVE</div>
+              <div class="hub-date">OSMIUM • SUITE BUREAUTIQUE NATIVE</div>
               <h1 class="hub-h1">Votre espace de création</h1>
               <p class="hub-sub">Glissez-déposez vos images, tapez <code>/</code> pour insérer des blocs, ou chiffrez en AES-256.</p>
             </div>
@@ -91,21 +91,21 @@
               <div class="app-icon icon-write">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
               </div>
-              <div class="app-card-title">Nouveau ClydeWrite</div>
+              <div class="app-card-title">Nouveau Osmium Write</div>
               <div class="app-card-desc">Indices auto (<code>_2</code>, <code>_{10}</code>, <code>H_2O</code>), menu <code>/</code>, checklists, glisser-déposer d'images et PDF.</div>
             </div>
             <div class="app-card tactile" id="createSheet">
               <div class="app-icon icon-sheet">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M3 3v18h18"></path><path d="m19 9-5 5-4-4-3 3"></path></svg>
               </div>
-              <div class="app-card-title">Nouveau ClydeSheet</div>
+              <div class="app-card-title">Nouveau Osmium Sheet</div>
               <div class="app-card-desc">Tableur avec <code>=SUM</code>, <code>=AVG</code>, tri, formatage <code>€ / %</code>, images intégrées et CSV.</div>
             </div>
             <div class="app-card tactile" id="createSlide">
               <div class="app-icon icon-slide">
                 <svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"></rect><polygon points="10 8 15 10 10 12 10 8"></polygon></svg>
               </div>
-              <div class="app-card-title">Nouveau ClydeSlide</div>
+              <div class="app-card-title">Nouveau Osmium Slide</div>
               <div class="app-card-desc">Diaporamas épurés avec glisser-déposer d'images et mode présentation plein écran.</div>
             </div>
           </div>
@@ -152,8 +152,8 @@
             <button class="pill-btn tactile on" id="btnSplitDistinct" style="display:none" title="Basculer séparation distincte entre les 2 demi-pages"><svg class="icon" viewBox="0 0 24 24"><rect x="2" y="4" width="8.5" height="16" rx="1.8"></rect><rect x="13.5" y="4" width="8.5" height="16" rx="1.8"></rect></svg> Séparées</button>
             <button class="pill-btn tactile" id="btnPageSetup" title="Configuration de page (Marges, Orientation, Format)"><svg class="icon" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg> Page</button>
             <button class="pill-btn tactile" id="btnWriteTheme" title="Papier clair / sombre"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg> Papier</button>
-            <button class="pill-btn tactile" id="btnWriteLock" title="Chiffrer en AES-256 (.clydelock)"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> Chiffrer</button>
-            <button class="pill-btn tactile" id="btnWriteExport" title="Exporter (.docx, .html, .md, .txt, .clyde)"><svg class="icon" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg> Exporter</button>
+            <button class="pill-btn tactile" id="btnWriteLock" title="Chiffrer en AES-256 (.osmiumlock)"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> Chiffrer</button>
+            <button class="pill-btn tactile" id="btnWriteExport" title="Exporter (.docx, .html, .md, .txt, .osmium)"><svg class="icon" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg> Exporter</button>
             <button class="pill-btn pill-accent tactile" id="btnWritePdf">PDF</button>
           </div>
         </div>
@@ -167,7 +167,7 @@
             <button class="ctx-item tactile" id="expTxt">Texte brut (.txt)</button>
             <div class="ctx-sep"></div>
             <button class="ctx-item tactile" id="expQuickSave" style="font-weight:600">Enregistrer (Ctrl+S)</button>
-            <button class="ctx-item tactile" id="expClyde">Enregistrer sous (.clyde)...</button>
+            <button class="ctx-item tactile" id="expOsmium">Enregistrer sous (.osmium)...</button>
           </div>
         </div>
 
@@ -533,14 +533,14 @@
   <!-- Settings Modal -->
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal-card" style="max-width:440px">
-      <div style="font-size:15px;font-weight:600;margin-bottom:12px">Paramètres ClydeSuite</div>
+      <div style="font-size:15px;font-weight:600;margin-bottom:12px">Paramètres Osmium</div>
       <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
         <div class="settings-row">
           <div><div style="font-weight:500">Micro-sons tactiles UI</div><div style="font-size:11px;color:var(--text-secondary)">Clics et transitions style Apple</div></div>
           <button class="ios-switch on" id="swUiSound"></button>
         </div>
         <div class="settings-row">
-          <div><div style="font-weight:500">Bruit de touches clavier</div><div style="font-size:11px;color:var(--text-secondary)">Ou cliquez 7× sur « ClydeSuite »</div></div>
+          <div><div style="font-weight:500">Bruit de touches clavier</div><div style="font-size:11px;color:var(--text-secondary)">Ou cliquez 7× sur « Osmium »</div></div>
           <button class="ios-switch" id="swKeySound"></button>
         </div>
         <div class="settings-row">
@@ -568,7 +568,7 @@
           <input type="color" class="custom-color-input" id="asciiColorInput" value="#7c6bff" />
         </label>
       </div>
-      <input type="text" class="spotlight-input" id="asciiTextInput" placeholder="Ex: CLYDE SUITE" maxlength="22" />
+      <input type="text" class="spotlight-input" id="asciiTextInput" placeholder="Ex: OSMIUM" maxlength="22" />
       <pre id="asciiPreview" style="margin-top:10px;padding:12px;background:var(--bg-app);border:1px solid var(--border-subtle);border-radius:10px;color:var(--accent);font-family:var(--font-mono);font-size:11px;line-height:1.2;overflow-x:auto"></pre>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
         <button class="pill-btn tactile" id="btnAsciiCancel">Annuler</button>
@@ -654,7 +654,7 @@
           <button class="pill-btn pill-accent tactile" id="btnCollabHost" style="justify-content:center;padding:9px">Créer un lien de partage</button>
           <div style="text-align:center;font-size:11px;color:var(--text-muted)">— ou coller un lien d'invitation —</div>
           <div style="display:flex;gap:6px">
-            <input type="text" class="spotlight-input" id="collabCodeInput" placeholder="Lien : clydesuite://join/..." style="padding:8px 12px;font-family:var(--font-mono);font-size:12px" />
+            <input type="text" class="spotlight-input" id="collabCodeInput" placeholder="Lien : osmium://join/..." style="padding:8px 12px;font-family:var(--font-mono);font-size:12px" />
             <button class="pill-btn tactile" id="btnCollabJoin">Rejoindre</button>
           </div>
         </div>

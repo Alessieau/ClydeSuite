@@ -10,7 +10,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-namespace ClydeSuite;
+namespace Osmium;
 
 public static class DocxService
 {
@@ -23,7 +23,7 @@ public static class DocxService
         bool isSplit2 = string.Equals(orientation, "landscape-split", StringComparison.OrdinalIgnoreCase);
         var bodyXml = new StringBuilder();
         var sections = isSplit2
-            ? Regex.Split(htmlContent ?? "", @"<div[^>]*class=""clyde-page-break""[^>]*>.*?</div>", RegexOptions.IgnoreCase | RegexOptions.Singleline)
+            ? Regex.Split(htmlContent ?? "", @"<div[^>]*class=""(?:osmium|clyde)-page-break""[^>]*>.*?</div>", RegexOptions.IgnoreCase | RegexOptions.Singleline)
             : new[] { htmlContent ?? "" };
 
         for (int sIdx = 0; sIdx < sections.Length; sIdx++)
@@ -241,9 +241,9 @@ public static class DocxService
     private static List<(string Tag, string InnerHtml)> ExtractTopBlocks(string html)
     {
         var list = new List<(string, string)>();
-        var cleaned = Regex.Replace(html ?? "", @"<div[^>]*class=""clyde-page-break""[^>]*>.*?</div>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        cleaned = Regex.Replace(cleaned, @"<div[^>]*class=""clyde-code-head""[^>]*>.*?</div>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-        cleaned = Regex.Replace(cleaned, @"<div[^>]*class=""clyde-code-wrap""[^>]*>(.*?)</div>", "$1", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var cleaned = Regex.Replace(html ?? "", @"<div[^>]*class=""(?:osmium|clyde)-page-break""[^>]*>.*?</div>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        cleaned = Regex.Replace(cleaned, @"<div[^>]*class=""(?:osmium|clyde)-code-head""[^>]*>.*?</div>", "", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        cleaned = Regex.Replace(cleaned, @"<div[^>]*class=""(?:osmium|clyde)-code-wrap""[^>]*>(.*?)</div>", "$1", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var matches = Regex.Matches(cleaned, @"<(h1|h2|h3|p|ul|ol|blockquote|pre|table|div|details|hr)[^>]*>(?:(.*?)</\1>)?", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         if (matches.Count == 0)
         {

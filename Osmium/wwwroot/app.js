@@ -1,7 +1,19 @@
 (() => {
-  const STORE_KEY = 'clydesuite_store_v2';
-  const SOUND_KEY = 'clydesuite_sound_v1';
-  const KEY_SOUND_KEY = 'clydesuite_keysound_v1';
+  if (typeof location !== 'undefined' && location.search.includes('migrate=1')) {
+    try {
+      window.chrome?.webview?.postMessage({
+        action: 'legacyStoreExtracted',
+        store: localStorage.getItem('clydesuite_store_v2') || '',
+        sound: localStorage.getItem('clydesuite_sound_v1') || '',
+        keySound: localStorage.getItem('clydesuite_keysound_v1') || ''
+      });
+    } catch {}
+    return;
+  }
+
+  const STORE_KEY = 'osmium_store_v1';
+  const SOUND_KEY = 'osmium_sound_v1';
+  const KEY_SOUND_KEY = 'osmium_keysound_v1';
   let items = [];
   let activeId = null;
   let hubFilter = 'all';
@@ -35,7 +47,23 @@
     window.chrome.webview.addEventListener('message', (e) => {
       const msg = e.data;
       if (!msg || !msg.action) return;
-      if (msg.action === 'ramStats') {
+      if (msg.action === 'applyLegacyMigration') {
+        try {
+          if (msg.sound && !localStorage.getItem(SOUND_KEY)) localStorage.setItem(SOUND_KEY, msg.sound);
+          if (msg.keySound && !localStorage.getItem(KEY_SOUND_KEY)) localStorage.setItem(KEY_SOUND_KEY, msg.keySound);
+          if (msg.store && !localStorage.getItem('osmium_migrated_v1')) {
+            localStorage.setItem(STORE_KEY, msg.store);
+            localStorage.setItem('osmium_migrated_v1', '1');
+            items = [];
+            loadStore();
+          }
+          soundEnabled = localStorage.getItem(SOUND_KEY) !== 'off';
+          keySoundEnabled = localStorage.getItem(KEY_SOUND_KEY) === 'on';
+          syncSettingsUi();
+          renderHub();
+          if (msg.store) showToast('Documents migrés dans Osmium');
+        } catch {}
+      } else if (msg.action === 'ramStats') {
         document.getElementById('ramValue').textContent = `${msg.privateMb} Mo`;
       } else if (msg.action === 'fileOpened') {
         importOpenedFile(msg);
@@ -46,7 +74,8 @@
       } else if (msg.action === 'fileSaved') {
         playSound('save');
         const savedPath = String(msg.path || '');
-        if (savedPath.toLowerCase().endsWith('.clyde') && typeof items !== 'undefined') {
+        const lowerPath = savedPath.toLowerCase();
+        if ((lowerPath.endsWith('.osmium') || lowerPath.endsWith('.clyde')) && typeof items !== 'undefined') {
           const targetItem = (msg.docId ? items.find(i => i.id === msg.docId) : null) || items.find(i => i.id === activeId);
           if (targetItem) {
             targetItem.filePath = savedPath;
@@ -215,7 +244,7 @@
     syncSettingsUi();
   });
 
-  // 7-click Easter Egg on ClydeSuite brand title
+  // 7-click Easter Egg on Osmium brand title
   let brandClicks = 0;
   let brandClickTimer = null;
   document.getElementById('brandSecretBtn')?.addEventListener('click', () => {
@@ -266,6 +295,13 @@
       .replace(/'/g, '&#39;');
   }
 
+  function migrateLegacyHtmlClasses(html) {
+    return String(html ?? '').replace(
+      /\bclyde-(ascii|attn-badge|block|callout|check-|code-|col|def-|dot-|formula-|half-|img|kbd|multi-|page|split-|tag|toc|toggle)/g,
+      'osmium-$1'
+    );
+  }
+
   function sanitizeHtml(dirtyHtml) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(String(dirtyHtml ?? ''), 'text/html');
@@ -273,6 +309,12 @@
       doc.querySelectorAll(tag).forEach(el => el.remove());
     });
     doc.querySelectorAll('*').forEach(el => {
+      for (const cls of [...el.classList]) {
+        if (cls.startsWith('clyde-')) {
+          el.classList.remove(cls);
+          el.classList.add('osmium-' + cls.slice(6));
+        }
+      }
       for (const attr of [...el.attributes]) {
         const name = attr.name.toLowerCase();
         const val = attr.value.trim().toLowerCase();
@@ -326,13 +368,13 @@
     processImageFile(file, maxW, (dataUrl) => {
       if (target === 'write') {
         focusWriteEditor();
-        document.execCommand('insertHTML', false, `<img class="clyde-img" src="${dataUrl}" style="width:65%" alt="Image" /><p><br></p>`);
+        document.execCommand('insertHTML', false, `<img class="osmium-img" src="${dataUrl}" style="width:65%" alt="Image" /><p><br></p>`);
         writeEditor.dispatchEvent(new Event('input'));
         playSound('save');
         showToast('Image insérée dans le texte');
       } else if (target === 'sheet') {
-        const ref = targetCellRef || window.ClydeSheet.getAnchor();
-        window.ClydeSheet.setImage(ref, dataUrl);
+        const ref = targetCellRef || window.OsmiumSheet.getAnchor();
+        window.OsmiumSheet.setImage(ref, dataUrl);
         playSound('save');
         showToast(`Image insérée en ${ref}`);
       } else if (target === 'slide') {
@@ -355,11 +397,20 @@
       if (raw) items = JSON.parse(raw);
     } catch { items = []; }
 
+    let upgraded = false;
+    items.forEach(it => {
+      if (it && it.type === 'write' && typeof it.content === 'string' && it.content.includes('clyde-')) {
+        it.content = migrateLegacyHtmlClasses(it.content);
+        upgraded = true;
+      }
+    });
+    if (upgraded) persistNow();
+
     if (!items.length) {
       items = [
         {
           id: 'w_1', type: 'write', title: 'Notes de Chimie & Maths', updatedAt: Date.now(), pinned: true,
-          content: '<h1>Bienvenue dans ClydeSuite</h1><p>Testez nos fonctionnalités modernes directement :</p><ul><li>Chimie &amp; bases : tapez <code>H_2O</code>, <code>log_{10}</code> ou <code>x^2</code> → H<sub>2</sub>O, log<sub>10</sub>, x<sup>2</sup>.</li><li>Menu rapide : tapez <code>/</code> sur une ligne pour insérer une checklist, un encadré ou un tableau.</li><li>Images : glissez-déposez une image depuis Windows (ou <code>Ctrl+V</code>) !</li></ul>'
+          content: '<h1>Bienvenue dans Osmium</h1><p>Testez nos fonctionnalités modernes directement :</p><ul><li>Chimie &amp; bases : tapez <code>H_2O</code>, <code>log_{10}</code> ou <code>x^2</code> → H<sub>2</sub>O, log<sub>10</sub>, x<sup>2</sup>.</li><li>Menu rapide : tapez <code>/</code> sur une ligne pour insérer une checklist, un encadré ou un tableau.</li><li>Images : glissez-déposez une image depuis Windows (ou <code>Ctrl+V</code>) !</li></ul>'
         },
         {
           id: 's_1', type: 'sheet', title: 'Budget & Prévisions', updatedAt: Date.now() - 60000, pinned: false, rows: 24,
@@ -368,10 +419,10 @@
           images: {}
         },
         {
-          id: 'p_1', type: 'slide', title: 'Présentation ClydeSuite', updatedAt: Date.now() - 120000, pinned: false, theme: 'dark',
+          id: 'p_1', type: 'slide', title: 'Présentation Osmium', updatedAt: Date.now() - 120000, pinned: false, theme: 'dark',
           slides: [
-            { title: 'ClydeSuite', body: 'Une suite bureautique native, fluide et ultra-légère en RAM.' },
-            { title: 'Sécurité AES-256-GCM', body: 'Chiffrez vos documents sensibles localement en .clydelock.' }
+            { title: 'Osmium', body: 'Une suite bureautique native, fluide et ultra-légère en RAM.' },
+            { title: 'Sécurité AES-256-GCM', body: 'Chiffrez vos documents sensibles localement en .osmiumlock.' }
           ]
         }
       ];
@@ -411,7 +462,7 @@
     hideImgFloatBar();
     playSound('switch');
     if (viewName === 'hub') {
-      postNative({ action: 'setTitle', title: 'ClydeSuite' });
+      postNative({ action: 'setTitle', title: 'Osmium' });
       renderHub();
     }
   }
@@ -542,7 +593,7 @@
       ? `<p>${escapeHtml(msg.content).replace(/\n/g, '</p><p>')}</p>`
       : sanitizeHtml(msg.content);
 
-    const filePath = (msg.ext === '.clyde' && msg.path) ? msg.path : '';
+    const filePath = ((msg.ext === '.osmium' || msg.ext === '.clyde') && msg.path) ? msg.path : '';
     const it = { id: `w_${Date.now()}`, type: 'write', title: msg.name || 'Document importé', updatedAt: Date.now(), pinned: false, content: html, filePath };
     items.unshift(it);
     persistNow();
@@ -579,7 +630,7 @@
     document.getElementById('slideTitle').readOnly = ro;
     document.getElementById('slideTitleEdit').contentEditable = ro ? 'false' : 'true';
     document.getElementById('slideBodyEdit').contentEditable = ro ? 'false' : 'true';
-    window.ClydeSheet?.setReadOnly?.(ro);
+    window.OsmiumSheet?.setReadOnly?.(ro);
   }
 
   function updateCollabUi() {
@@ -747,7 +798,7 @@
         }
         writeSavePill.textContent = `Modifié par ${msg.sender}`;
       } else if (remote.type === 'sheet') {
-        window.ClydeSheet.open(remote);
+        window.OsmiumSheet.open(remote);
       } else if (remote.type === 'slide') {
         openSlide(remote);
       }
@@ -761,7 +812,7 @@
     const item = items.find(i => i.id === id);
     if (!item) return;
     activeId = id;
-    postNative({ action: 'setTitle', title: `${item.title} — ClydeSuite` });
+    postNative({ action: 'setTitle', title: `${item.title} — Osmium` });
     if (item.type === 'write') openWrite(item);
     if (item.type === 'sheet') openSheet(item);
     if (item.type === 'slide') openSlide(item);
@@ -821,9 +872,9 @@
       return;
     }
 
-    // 2. Inside ClydeWrite editor
+    // 2. Inside Osmium Write editor
     if (e.target.closest('#writeEditor')) {
-      const ctxCodePre = e.target.closest('.clyde-code-pre');
+      const ctxCodePre = e.target.closest('.osmium-code-pre');
       showContextMenu(e.clientX, e.clientY, [
         { label: 'Couper', kbd: 'Ctrl+X', run: () => document.execCommand('cut') },
         { label: 'Copier', kbd: 'Ctrl+C', run: () => document.execCommand('copy') },
@@ -842,14 +893,14 @@
       return;
     }
 
-    // 3. Inside ClydeSheet cell
+    // 3. Inside Osmium Sheet cell
     const cellEl = e.target.closest('#sheetTable td[data-ref]');
     if (cellEl) {
-      showContextMenu(e.clientX, e.clientY, window.ClydeSheet.contextActions(cellEl.dataset.ref));
+      showContextMenu(e.clientX, e.clientY, window.OsmiumSheet.contextActions(cellEl.dataset.ref));
       return;
     }
 
-    // 4. Inside ClydeSlide
+    // 4. Inside Osmium Slide
     if (e.target.closest('#slideCanvas') || e.target.closest('#slideThumbs')) {
       showContextMenu(e.clientX, e.clientY, [
         { label: 'Nouvelle diapositive', run: () => document.getElementById('btnAddSlide').click() },
@@ -865,9 +916,9 @@
     // 5. General fallback context menu
     showContextMenu(e.clientX, e.clientY, [
       { label: 'Palette rapide (Spotlight)', kbd: 'Ctrl+K', run: openSpotlight },
-      { label: 'Nouveau ClydeWrite', run: () => createItem('write') },
-      { label: 'Nouveau ClydeSheet', run: () => createItem('sheet') },
-      { label: 'Nouveau ClydeSlide', run: () => createItem('slide') },
+      { label: 'Nouveau Osmium Write', run: () => createItem('write') },
+      { label: 'Nouveau Osmium Sheet', run: () => createItem('sheet') },
+      { label: 'Nouveau Osmium Slide', run: () => createItem('slide') },
       '---',
       { label: 'Ouvrir un fichier', kbd: 'Ctrl+O', run: () => postNative({ action: 'openFile' }) }
     ]);
@@ -911,7 +962,7 @@
     renameModal.classList.remove('open');
   });
 
-  // --- CLYDEWRITE (True Multi-Page Sheets + Tab Indent + Page Rail) ---
+  // --- OSMIUM WRITE (True Multi-Page Sheets + Tab Indent + Page Rail) ---
   const writeEditor = document.getElementById('writeEditor');
   const writeViewport = document.getElementById('writeViewport');
   const writeTitle = document.getElementById('writeTitle');
@@ -956,19 +1007,19 @@
   }
 
   function getPages() {
-    return [...writeEditor.querySelectorAll('.clyde-page-inner')];
+    return [...writeEditor.querySelectorAll('.osmium-page-inner')];
   }
 
   function getSheets() {
-    return [...writeEditor.querySelectorAll('.clyde-page')];
+    return [...writeEditor.querySelectorAll('.osmium-page')];
   }
 
   function getSheetOfPage(page) {
-    return page?.closest?.('.clyde-page') || page?.parentElement || null;
+    return page?.closest?.('.osmium-page') || page?.parentElement || null;
   }
 
   function getActivePage() {
-    const active = document.activeElement?.closest?.('.clyde-page-inner');
+    const active = document.activeElement?.closest?.('.osmium-page-inner');
     if (active && writeEditor.contains(active)) return active;
     if (lastFocusedPage && writeEditor.contains(lastFocusedPage)) return lastFocusedPage;
     return getPages()[0];
@@ -1006,7 +1057,7 @@
     const padL = split ? Math.max(8, Math.round((c.mLeft ?? 22) * 0.65)) : (c.mLeft ?? 22);
     const padR = split ? Math.max(8, Math.round((c.mRight ?? 22) * 0.65)) : (c.mRight ?? 22);
     const padStr = `${c.mTop ?? 20}mm ${padR}mm ${c.mBottom ?? 20}mm ${padL}mm`;
-    const halfCard = innerEl.closest('.clyde-half-card');
+    const halfCard = innerEl.closest('.osmium-half-card');
     if (split && halfCard) {
       sheetEl.style.padding = '0';
       if (distinct) {
@@ -1029,7 +1080,7 @@
 
   function createPageInner(html = '<p><br></p>', half = null) {
     const inner = document.createElement('div');
-    inner.className = 'clyde-page-inner';
+    inner.className = 'osmium-page-inner';
     inner.contentEditable = 'true';
     if (half) inner.dataset.half = half;
     inner.innerHTML = html || '<p><br></p>';
@@ -1039,20 +1090,20 @@
   function createPageEl(html = '<p><br></p>', htmlRight = null, cfg = null) {
     const c = getCurrentPageConfig(cfg);
     const sheet = document.createElement('div');
-    sheet.className = 'clyde-page';
+    sheet.className = 'osmium-page';
     if (c.orient === 'landscape-split') {
       const leftCard = document.createElement('div');
-      leftCard.className = 'clyde-half-card';
+      leftCard.className = 'osmium-half-card';
       const leftInner = createPageInner(html || '<p><br></p>', 'left');
       leftCard.appendChild(leftInner);
 
       const divider = document.createElement('div');
-      divider.className = 'clyde-split-divider';
+      divider.className = 'osmium-split-divider';
       divider.contentEditable = 'false';
       divider.setAttribute('aria-hidden', 'true');
 
       const rightCard = document.createElement('div');
-      rightCard.className = 'clyde-half-card';
+      rightCard.className = 'osmium-half-card';
       const rightInner = createPageInner(htmlRight !== null ? htmlRight : '<p><br></p>', 'right');
       rightCard.appendChild(rightInner);
 
@@ -1071,21 +1122,21 @@
 
   function getWriteHtml() {
     return getPages().map(p => {
-      const dirty = p.querySelector('.clyde-multi-selected, .ios-wiggle, .clyde-block-drop-before, .clyde-block-drop-after, .dragging');
+      const dirty = p.querySelector('.osmium-multi-selected, .ios-wiggle, .osmium-block-drop-before, .osmium-block-drop-after, .dragging');
       if (!dirty) return p.innerHTML;
       const clone = p.cloneNode(true);
-      clone.querySelectorAll('.clyde-multi-selected, .ios-wiggle, .clyde-block-drop-before, .clyde-block-drop-after, .dragging').forEach(el => {
-        el.classList.remove('clyde-multi-selected', 'ios-wiggle', 'clyde-block-drop-before', 'clyde-block-drop-after', 'dragging');
-        if (!el.matches('.clyde-def-chip, .clyde-tag, .clyde-attn-badge')) el.removeAttribute('draggable');
+      clone.querySelectorAll('.osmium-multi-selected, .ios-wiggle, .osmium-block-drop-before, .osmium-block-drop-after, .dragging').forEach(el => {
+        el.classList.remove('osmium-multi-selected', 'ios-wiggle', 'osmium-block-drop-before', 'osmium-block-drop-after', 'dragging');
+        if (!el.matches('.osmium-def-chip, .osmium-tag, .osmium-attn-badge')) el.removeAttribute('draggable');
         if (el.getAttribute('class') === '') el.removeAttribute('class');
       });
       return clone.innerHTML;
-    }).join('<div class="clyde-page-break"></div>');
+    }).join('<div class="osmium-page-break"></div>');
   }
 
   function setWriteHtml(html, cfg = null) {
     const c = getCurrentPageConfig(cfg);
-    const parts = String(html || '<p><br></p>').split(/<div[^>]*class="clyde-page-break"[^>]*>.*?<\/div>/i);
+    const parts = String(html || '<p><br></p>').split(/<div[^>]*class="osmium-page-break"[^>]*>.*?<\/div>/i);
     writeEditor.innerHTML = '';
     if (c.orient === 'landscape-split') {
       const list = parts.length ? parts : ['<p><br></p>'];
@@ -1107,7 +1158,7 @@
     }
     lastFocusedPage = getPages()[0] || null;
     if (typeof normalizeCalloutContent === 'function') {
-      writeEditor.querySelectorAll('.clyde-callout').forEach(normalizeCalloutContent);
+      writeEditor.querySelectorAll('.osmium-callout').forEach(normalizeCalloutContent);
     }
     paginatePages();
     if (typeof hydrateCodeBlocks === 'function') hydrateCodeBlocks();
@@ -1142,7 +1193,7 @@
         let nextPage = pages[i + 1];
         if (!nextPage) {
           const sheet = createPageEl('');
-          nextPage = sheet.querySelector('.clyde-page-inner');
+          nextPage = sheet.querySelector('.osmium-page-inner');
           nextPage.innerHTML = '';
           getSheetOfPage(page).after(sheet);
           pages = getPages();
@@ -1189,11 +1240,11 @@
     const sheets = getSheets();
     for (let s = sheets.length - 1; s >= 1; s--) {
       const sheet = sheets[s];
-      const inners = [...sheet.querySelectorAll('.clyde-page-inner')];
+      const inners = [...sheet.querySelectorAll('.osmium-page-inner')];
       if (inners.some(p => p === document.activeElement || p.contains(document.activeElement))) break;
       const allEmpty = inners.every(p => !p.textContent.trim() && !p.querySelector('img,table,hr,pre,details'));
       if (allEmpty) {
-        if (inners.includes(lastFocusedPage)) lastFocusedPage = sheets[s - 1].querySelector('.clyde-page-inner');
+        if (inners.includes(lastFocusedPage)) lastFocusedPage = sheets[s - 1].querySelector('.osmium-page-inner');
         sheet.remove();
       } else {
         break;
@@ -1241,7 +1292,7 @@
       btn.innerHTML = `<span class="page-rail-label">${idx + 1}</span><span class="page-rail-tick"></span>`;
       btn.addEventListener('click', () => {
         manualRailLockUntil = Date.now() + 480;
-        const firstInner = sheet.querySelector('.clyde-page-inner');
+        const firstInner = sheet.querySelector('.osmium-page-inner');
         lastFocusedPage = firstInner;
         setActivePageRailIdx(idx, sheets.length);
         sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1254,7 +1305,7 @@
 
   function getCurrentVisiblePageIdx(sheets = getSheets()) {
     if (!sheets.length) return 0;
-    const focused = getSheetOfPage(document.activeElement?.closest?.('.clyde-page-inner'));
+    const focused = getSheetOfPage(document.activeElement?.closest?.('.osmium-page-inner'));
     if (Date.now() < manualRailLockUntil && focused) {
       const fIdx = sheets.indexOf(focused);
       if (fIdx >= 0) return fIdx;
@@ -1283,7 +1334,7 @@
   });
 
   writeEditor.addEventListener('focusin', (e) => {
-    const p = e.target.closest('.clyde-page-inner');
+    const p = e.target.closest('.osmium-page-inner');
     if (p) {
       ensureParagraphSeparator();
       lastFocusedPage = p;
@@ -1307,7 +1358,7 @@
     }
     const sheet = createPageEl('<p><br></p>');
     getSheetOfPage(curPage)?.after(sheet);
-    const newInner = sheet.querySelector('.clyde-page-inner');
+    const newInner = sheet.querySelector('.osmium-page-inner');
     lastFocusedPage = newInner;
     sheet.scrollIntoView({ behavior: 'smooth', block: 'start' });
     placeCaretAtStart(newInner);
@@ -1393,17 +1444,17 @@
     return !!(el && ['P', 'DIV', 'H1', 'H2', 'H3'].includes(el.tagName)
       && !el.className
       && !el.textContent.trim()
-      && !el.querySelector('img,table,hr,pre,details,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+      && !el.querySelector('img,table,hr,pre,details,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
   }
 
   function isSpecialBlockEl(el) {
-    return !!(el && (el.classList?.contains('clyde-code-wrap')
-      || el.classList?.contains('clyde-callout')
-      || el.classList?.contains('clyde-toggle')
-      || el.classList?.contains('clyde-def-card')
-      || el.classList?.contains('clyde-cols-2')
-      || el.classList?.contains('clyde-formula-box')
-      || el.classList?.contains('clyde-toc')
+    return !!(el && (el.classList?.contains('osmium-code-wrap')
+      || el.classList?.contains('osmium-callout')
+      || el.classList?.contains('osmium-toggle')
+      || el.classList?.contains('osmium-def-card')
+      || el.classList?.contains('osmium-cols-2')
+      || el.classList?.contains('osmium-formula-box')
+      || el.classList?.contains('osmium-toc')
       || ['PRE', 'TABLE', 'HR'].includes(el.tagName)));
   }
 
@@ -1487,7 +1538,7 @@
     const blk = anchorEl?.closest?.('p, div:not([class]), h1, h2, h3, li');
     if (!blk || !page || !page.contains(blk)) return false;
 
-    const CHIP_SEL = '.clyde-def-chip, .clyde-tag, .clyde-attn-badge';
+    const CHIP_SEL = '.osmium-def-chip, .osmium-tag, .osmium-attn-badge';
     const brHit = findPrecedingBrInBlock(blk, range.startContainer, range.startOffset);
     if (brHit && blk.querySelector(CHIP_SEL)) {
       e.preventDefault();
@@ -1591,7 +1642,7 @@
     }
 
     // 1b. Code Block Editing UX (Ctrl+A scoped, Enter = newline, Shift+Enter = exit block, Tab = 2 spaces)
-    const inCodePre = e.target.closest?.('.clyde-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-code-pre');
+    const inCodePre = e.target.closest?.('.osmium-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.osmium-code-pre');
     if (inCodePre) {
       if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
@@ -1601,7 +1652,7 @@
       }
       if (e.key === 'Enter' && e.shiftKey) {
         e.preventDefault();
-        const wrap = inCodePre.closest('.clyde-code-wrap') || inCodePre;
+        const wrap = inCodePre.closest('.osmium-code-wrap') || inCodePre;
         let next = wrap.nextElementSibling;
         if (!next || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(next.tagName)) {
           next = document.createElement('p');
@@ -1631,7 +1682,7 @@
         const sel = window.getSelection();
         if (sel && sel.isCollapsed && measureCodeCaret(inCodePre) === 0) {
           e.preventDefault();
-          const wrap = inCodePre.closest('.clyde-code-wrap') || inCodePre;
+          const wrap = inCodePre.closest('.osmium-code-wrap') || inCodePre;
           const prev = wrap.previousElementSibling;
           if (isBlankEditorBlock(prev)) {
             prev.remove();
@@ -1655,7 +1706,7 @@
     }
 
     // 1c. Attention / Callout Box Editing UX (Enter at end exits cleanly, Shift+Enter = newline inside, Backspace at start unwraps)
-    const inCallout = e.target.closest?.('.clyde-callout') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-callout');
+    const inCallout = e.target.closest?.('.osmium-callout') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.osmium-callout');
     if (inCallout) {
       const sel = window.getSelection();
       if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && sel && sel.rangeCount) {
@@ -1664,7 +1715,7 @@
         const afterRange = document.createRange();
         afterRange.setStart(range.endContainer, range.endOffset);
         afterRange.setEnd(inCallout, inCallout.childNodes.length);
-        const tailHasContent = !!(afterRange.toString().replace(/[\s\u00A0\u200B\n]/g, '') || afterRange.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+        const tailHasContent = !!(afterRange.toString().replace(/[\s\u00A0\u200B\n]/g, '') || afterRange.cloneContents().querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
         if (!e.shiftKey && !tailHasContent) {
           let next = inCallout.nextElementSibling;
           if (!next || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(next.tagName) || next.className) {
@@ -1694,17 +1745,17 @@
       }
       if (e.key === 'Backspace' && !e.ctrlKey && !e.altKey && !e.shiftKey && sel && sel.isCollapsed && sel.rangeCount) {
         const range = sel.getRangeAt(0);
-        const titleEl = inCallout.querySelector('.clyde-callout-title');
+        const titleEl = inCallout.querySelector('.osmium-callout-title');
         const startIdx = titleEl ? [...inCallout.childNodes].indexOf(titleEl) + 1 : 0;
         const preRange = document.createRange();
         preRange.setStart(inCallout, startIdx);
         preRange.setEnd(range.startContainer, range.startOffset);
-        const atCalloutStart = !preRange.toString().replace(/[\u200B\n]/g, '') && !preRange.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge');
+        const atCalloutStart = !preRange.toString().replace(/[\u200B\n]/g, '') && !preRange.cloneContents().querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge');
         if (atCalloutStart) {
           e.preventDefault();
           const p = document.createElement('p');
           [...inCallout.childNodes].forEach(ch => { if (ch !== titleEl) p.appendChild(ch); });
-          if (!p.textContent.replace(/[\u200B\n]/g, '').trim() && !p.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge')) {
+          if (!p.textContent.replace(/[\u200B\n]/g, '').trim() && !p.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge')) {
             p.innerHTML = '<br>';
           }
           inCallout.replaceWith(p);
@@ -1729,10 +1780,10 @@
     if (e.key === 'Enter' && !e.shiftKey) {
       const sel = window.getSelection();
       const node = sel?.anchorNode;
-      const checkRow = node && (node.nodeType === 1 ? node : node.parentElement)?.closest('.clyde-check-row');
+      const checkRow = node && (node.nodeType === 1 ? node : node.parentElement)?.closest('.osmium-check-row');
       if (checkRow) {
         e.preventDefault();
-        const txt = checkRow.querySelector('.clyde-check-text')?.textContent.trim() || '';
+        const txt = checkRow.querySelector('.osmium-check-text')?.textContent.trim() || '';
         if (!txt) {
           const p = document.createElement('p');
           p.innerHTML = '<br>';
@@ -1740,10 +1791,10 @@
           placeCaretAtStart(p);
         } else {
           const nextRow = document.createElement('div');
-          nextRow.className = 'clyde-check-row';
-          nextRow.innerHTML = '<span class="clyde-check-box" contenteditable="false"></span><span class="clyde-check-text"><br></span>';
+          nextRow.className = 'osmium-check-row';
+          nextRow.innerHTML = '<span class="osmium-check-box" contenteditable="false"></span><span class="osmium-check-text"><br></span>';
           checkRow.after(nextRow);
-          placeCaretAtStart(nextRow.querySelector('.clyde-check-text'));
+          placeCaretAtStart(nextRow.querySelector('.osmium-check-text'));
         }
         pushHistorySnapshot(true);
         writeEditor.dispatchEvent(new Event('input'));
@@ -1832,9 +1883,9 @@
         const nxt = blk.nextElementSibling;
         const prev = blk.previousElementSibling;
         blk.remove();
-        const targetEl = nxt.querySelector?.('.clyde-code-pre') || nxt;
+        const targetEl = nxt.querySelector?.('.osmium-code-pre') || nxt;
         if (targetEl && !prev) placeCaretAtStart(targetEl);
-        else if (nxt.querySelector?.('.clyde-code-pre')) placeCaretAtStart(nxt.querySelector('.clyde-code-pre'));
+        else if (nxt.querySelector?.('.osmium-code-pre')) placeCaretAtStart(nxt.querySelector('.osmium-code-pre'));
         else if (prev) placeCaretAtEnd(prev);
         paginatePages();
         pushHistorySnapshot(true);
@@ -1851,7 +1902,7 @@
         e.preventDefault();
         const nxt = blk.nextElementSibling;
         blk.remove();
-        const targetEl = nxt.querySelector?.('.clyde-code-pre') || nxt;
+        const targetEl = nxt.querySelector?.('.osmium-code-pre') || nxt;
         if (targetEl) placeCaretAtStart(targetEl);
         paginatePages();
         pushHistorySnapshot(true);
@@ -1863,7 +1914,7 @@
         const preRange = document.createRange();
         preRange.setStart(blk, 0);
         preRange.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
-        if (!preRange.toString().replace(/[\u200B\n]/g, '') && !preRange.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge')) {
+        if (!preRange.toString().replace(/[\u200B\n]/g, '') && !preRange.cloneContents().querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge')) {
           e.preventDefault();
           blk.previousElementSibling.remove();
           placeCaretAtStart(blk);
@@ -1880,7 +1931,7 @@
         const curSheet = getSheetOfPage(page);
         const sameSheet = curSheet && curSheet === getSheetOfPage(prev);
         if (!sameSheet && curSheet) {
-          const inners = [...curSheet.querySelectorAll('.clyde-page-inner')];
+          const inners = [...curSheet.querySelectorAll('.osmium-page-inner')];
           if (inners.every(p => !p.textContent.trim() && !p.querySelector('img,table,hr,pre,details'))) {
             curSheet.remove();
           }
@@ -2083,7 +2134,7 @@
     item.title = writeTitle.value.trim() || 'Document sans titre';
     item.updatedAt = Date.now();
     syncSidebarTitle(item.id, item.title);
-    postNative({ action: 'setTitle', title: `${item.title} — ClydeSuite` });
+    postNative({ action: 'setTitle', title: `${item.title} — Osmium` });
     writeSavePill.textContent = 'Enregistrement...';
     scheduleSave(() => { writeSavePill.textContent = 'Enregistré'; });
   });
@@ -2096,7 +2147,7 @@
       insertImageIntoTarget(imgItem.getAsFile(), 'write');
       return;
     }
-    const inCodePre = e.target.closest?.('.clyde-code-pre, pre:not(.clyde-ascii)');
+    const inCodePre = e.target.closest?.('.osmium-code-pre, pre:not(.osmium-ascii)');
     if (inCodePre) {
       e.preventDefault();
       const plain = (e.clipboardData?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
@@ -2116,8 +2167,8 @@
 
   // Click handler for interactive checklists, tags, definition pills, TOC & image floating bar
   writeEditor.addEventListener('click', (e) => {
-    if (e.target.classList.contains('clyde-check-box')) {
-      const row = e.target.closest('.clyde-check-row');
+    if (e.target.classList.contains('osmium-check-box')) {
+      const row = e.target.closest('.osmium-check-row');
       if (row) {
         row.classList.toggle('done');
         e.target.textContent = row.classList.contains('done') ? '✓' : '';
@@ -2127,7 +2178,7 @@
       return;
     }
 
-    if (e.target.classList.contains('clyde-tag')) {
+    if (e.target.classList.contains('osmium-tag')) {
       const colors = ['iris', 'green', 'blue', 'amber', 'red'];
       const cur = e.target.getAttribute('data-color') || 'iris';
       const next = colors[(colors.indexOf(cur) + 1) % colors.length];
@@ -2137,7 +2188,7 @@
       return;
     }
 
-    if (e.target.classList.contains('clyde-def-pill')) {
+    if (e.target.classList.contains('osmium-def-pill')) {
       const labels = ['Définition', 'Théorème', 'Exemple', 'Formule', 'Important'];
       const cur = e.target.textContent.trim();
       e.target.textContent = labels[(labels.indexOf(cur) + 1) % labels.length];
@@ -2146,17 +2197,17 @@
       return;
     }
 
-    if (e.target.classList.contains('clyde-toc-item')) {
+    if (e.target.classList.contains('osmium-toc-item')) {
       const idx = parseInt(e.target.getAttribute('data-hidx'), 10);
       const headings = writeEditor.querySelectorAll('h1, h2, h3');
       if (headings[idx]) headings[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
 
-    const copyBtn = e.target.closest('.clyde-code-copy');
+    const copyBtn = e.target.closest('.osmium-code-copy');
     if (copyBtn) {
-      const wrap = copyBtn.closest('.clyde-code-wrap');
-      const pre = wrap?.querySelector('.clyde-code-pre');
+      const wrap = copyBtn.closest('.osmium-code-wrap');
+      const pre = wrap?.querySelector('.osmium-code-pre');
       if (pre) {
         navigator.clipboard?.writeText(extractCodeText(pre)).catch(() => {});
         copyBtn.innerHTML = CODE_CHECK_SVG;
@@ -2170,7 +2221,7 @@
       return;
     }
 
-    if (e.target.classList.contains('clyde-img')) {
+    if (e.target.classList.contains('osmium-img')) {
       selectWriteImage(e.target);
     } else {
       hideImgFloatBar();
@@ -2178,7 +2229,7 @@
   });
 
   function selectWriteImage(img) {
-    document.querySelectorAll('.clyde-img.selected-img').forEach(x => x.classList.remove('selected-img'));
+    document.querySelectorAll('.osmium-img.selected-img').forEach(x => x.classList.remove('selected-img'));
     selectedWriteImg = img;
     img.classList.add('selected-img');
     const r = img.getBoundingClientRect();
@@ -2188,7 +2239,7 @@
   }
 
   function hideImgFloatBar() {
-    document.querySelectorAll('.clyde-img.selected-img').forEach(x => x.classList.remove('selected-img'));
+    document.querySelectorAll('.osmium-img.selected-img').forEach(x => x.classList.remove('selected-img'));
     selectedWriteImg = null;
     imgFloatBar.classList.remove('open');
   }
@@ -2250,20 +2301,20 @@
   // --- Modern Blocks & Slash (/) Menu ---
   function insertChecklistRow() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, '<div class="clyde-check-row"><span class="clyde-check-box" contenteditable="false"></span><span class="clyde-check-text">Tâche à faire</span></div><p><br></p>');
+    document.execCommand('insertHTML', false, '<div class="osmium-check-row"><span class="osmium-check-box" contenteditable="false"></span><span class="osmium-check-text">Tâche à faire</span></div><p><br></p>');
     writeEditor.dispatchEvent(new Event('input'));
   }
 
   function insertCalloutBlock() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, '<div class="clyde-callout"><strong>Note :</strong> Point important à retenir.</div><p><br></p>');
+    document.execCommand('insertHTML', false, '<div class="osmium-callout"><strong>Note :</strong> Point important à retenir.</div><p><br></p>');
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
   }
 
   function insertToggleBlock() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, '<details class="clyde-toggle" open><summary>Titre déployable</summary><div class="clyde-toggle-body">Contenu détaillé à afficher ou masquer...</div></details><p><br></p>');
+    document.execCommand('insertHTML', false, '<details class="osmium-toggle" open><summary>Titre déployable</summary><div class="osmium-toggle-body">Contenu détaillé à afficher ou masquer...</div></details><p><br></p>');
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
   }
@@ -2294,19 +2345,19 @@
   let skipNextMultiClearClick = false;
 
   function clearBlockDropIndicators() {
-    writeEditor.querySelectorAll('.clyde-block-drop-before, .clyde-block-drop-after').forEach(el => {
-      el.classList.remove('clyde-block-drop-before', 'clyde-block-drop-after');
+    writeEditor.querySelectorAll('.osmium-block-drop-before, .osmium-block-drop-after').forEach(el => {
+      el.classList.remove('osmium-block-drop-before', 'osmium-block-drop-after');
     });
   }
 
   function isInlineChipEl(el) {
-    return !!(el && el.nodeType === 1 && el.matches('.clyde-def-chip, .clyde-tag, .clyde-attn-badge'));
+    return !!(el && el.nodeType === 1 && el.matches('.osmium-def-chip, .osmium-tag, .osmium-attn-badge'));
   }
 
   function getTopBlockInPage(node) {
     const el = node?.nodeType === 1 ? node : node?.parentElement;
     if (!el || !writeEditor.contains(el)) return null;
-    const pageInner = el.closest('.clyde-page-inner');
+    const pageInner = el.closest('.osmium-page-inner');
     if (!pageInner) return null;
     let cur = el;
     while (cur && cur.parentElement !== pageInner) cur = cur.parentElement;
@@ -2314,7 +2365,7 @@
   }
 
   function getAllTopBlocks() {
-    return [...writeEditor.querySelectorAll('.clyde-page-inner > *')];
+    return [...writeEditor.querySelectorAll('.osmium-page-inner > *')];
   }
 
   function isNodeAtStartOfBlock(node, blk) {
@@ -2346,8 +2397,8 @@
     if (!sel || !sel.rangeCount || sel.isCollapsed) return [];
     const r = sel.getRangeAt(0);
     if (!writeEditor.contains(r.startContainer) || !writeEditor.contains(r.endContainer)) return [];
-    const startPre = r.startContainer.parentElement?.closest?.('.clyde-code-pre');
-    if (startPre && startPre === r.endContainer.parentElement?.closest?.('.clyde-code-pre')) return [];
+    const startPre = r.startContainer.parentElement?.closest?.('.osmium-code-pre');
+    if (startPre && startPre === r.endContainer.parentElement?.closest?.('.osmium-code-pre')) return [];
     const startBlk = getTopBlockInPage(r.startContainer);
     const endBlk = getTopBlockInPage(r.endContainer);
     if (!startBlk || !endBlk) return [];
@@ -2372,14 +2423,14 @@
 
   function applyMultiSelectionVisuals() {
     const ordered = getOrderedSelectedBlocks();
-    writeEditor.querySelectorAll('.clyde-multi-selected, .ios-wiggle').forEach(el => {
+    writeEditor.querySelectorAll('.osmium-multi-selected, .ios-wiggle').forEach(el => {
       if (!ordered.includes(el) && !previewWiggleItems.includes(el) && el !== draggedCodeWrap && el !== draggedInlineChip) {
-        el.classList.remove('clyde-multi-selected', 'ios-wiggle');
+        el.classList.remove('osmium-multi-selected', 'ios-wiggle');
         if (!isInlineChipEl(el)) el.removeAttribute('draggable');
       }
     });
     ordered.forEach(el => {
-      el.classList.add('clyde-multi-selected', 'ios-wiggle');
+      el.classList.add('osmium-multi-selected', 'ios-wiggle');
       el.draggable = true;
     });
   }
@@ -2394,7 +2445,7 @@
   function clearMultiSelection() {
     clearPreviewWiggle();
     selectedBlocks.forEach(el => {
-      el.classList.remove('clyde-multi-selected', 'ios-wiggle', 'dragging');
+      el.classList.remove('osmium-multi-selected', 'ios-wiggle', 'dragging');
       if (!isInlineChipEl(el)) el.removeAttribute('draggable');
     });
     selectedBlocks = [];
@@ -2450,7 +2501,7 @@
   function getMovableBlockList(items) {
     const raw = [];
     items.forEach(el => {
-      const top = el.parentElement?.classList?.contains('clyde-page-inner') ? el : getTopBlockInPage(el);
+      const top = el.parentElement?.classList?.contains('osmium-page-inner') ? el : getTopBlockInPage(el);
       if (top) raw.push(top);
     });
     return normalizeItemOrder(raw);
@@ -2523,7 +2574,7 @@
         }, 420);
       }
       const lastB = blocks[blocks.length - 1];
-      if (lastB?.classList.contains('clyde-code-wrap') && !lastB.nextElementSibling) {
+      if (lastB?.classList.contains('osmium-code-wrap') && !lastB.nextElementSibling) {
         const p = document.createElement('p');
         p.innerHTML = '<br>';
         lastB.after(p);
@@ -2544,7 +2595,7 @@
     const sel = window.getSelection();
     if (sel && sel.rangeCount) {
       const r = sel.getRangeAt(0);
-      if (writeEditor.contains(r.startContainer) && !r.startContainer.parentElement?.closest?.('.clyde-code-pre')) {
+      if (writeEditor.contains(r.startContainer) && !r.startContainer.parentElement?.closest?.('.osmium-code-pre')) {
         lastWriteRange = r.cloneRange();
       }
     }
@@ -2579,7 +2630,7 @@
     setMultiBlocks(group);
     draggedBlockGroup = getOrderedSelectedBlocks();
     e.dataTransfer.effectAllowed = 'move';
-    try { e.dataTransfer.setData('text/clyde-group', String(draggedBlockGroup.length)); } catch {}
+    try { e.dataTransfer.setData('text/osmium-group', String(draggedBlockGroup.length)); } catch {}
     draggedBlockGroup.forEach(el => el.classList.add('dragging', 'ios-wiggle'));
     if (multiMoveBar) {
       multiMoveBar.style.opacity = '0.25';
@@ -2611,14 +2662,14 @@
       skipNextMultiClearClick = false;
       return;
     }
-    if (e.target.closest?.('button, select, input, textarea, .clyde-code-actions, a[href]')) return;
+    if (e.target.closest?.('button, select, input, textarea, .osmium-code-actions, a[href]')) return;
     const ctrlToggle = e.ctrlKey || e.metaKey;
     const shiftExtend = e.shiftKey && selectedBlocks.length > 0;
     if (!ctrlToggle && !shiftExtend) {
       if (selectedBlocks.length) clearMultiSelection();
       return;
     }
-    const chip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
+    const chip = e.target.closest?.('.osmium-def-chip, .osmium-tag, .osmium-attn-badge');
     const blk = chip || getTopBlockInPage(e.target);
     if (!blk) return;
     e.preventDefault();
@@ -2629,7 +2680,7 @@
       const anchorIsChip = isInlineChipEl(lastMultiAnchor);
       const blkIsChip = isInlineChipEl(blk);
       if (anchorIsChip && blkIsChip) {
-        const chips = [...writeEditor.querySelectorAll('.clyde-def-chip, .clyde-tag, .clyde-attn-badge')];
+        const chips = [...writeEditor.querySelectorAll('.osmium-def-chip, .osmium-tag, .osmium-attn-badge')];
         const a = chips.indexOf(lastMultiAnchor);
         const b = chips.indexOf(blk);
         if (a >= 0 && b >= 0) {
@@ -2653,7 +2704,7 @@
 
     const existsIdx = selectedBlocks.indexOf(blk);
     if (existsIdx >= 0) {
-      blk.classList.remove('clyde-multi-selected', 'ios-wiggle');
+      blk.classList.remove('osmium-multi-selected', 'ios-wiggle');
       if (!isInlineChipEl(blk)) blk.removeAttribute('draggable');
       selectedBlocks.splice(existsIdx, 1);
     } else {
@@ -2665,23 +2716,23 @@
   }, true);
 
   function hydrateInlineChips() {
-    writeEditor.querySelectorAll('.clyde-def-chip, .clyde-tag, .clyde-attn-badge').forEach(el => {
+    writeEditor.querySelectorAll('.osmium-def-chip, .osmium-tag, .osmium-attn-badge').forEach(el => {
       el.contentEditable = 'false';
       el.draggable = true;
-      if (el.classList.contains('clyde-def-chip') && el.hasAttribute('title')) {
+      if (el.classList.contains('osmium-def-chip') && el.hasAttribute('title')) {
         el.removeAttribute('title');
       }
     });
   }
 
   writeEditor.addEventListener('dragstart', (e) => {
-    const codeHead = e.target.closest?.('.clyde-code-head');
-    const hitChip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
-    const hitMulti = e.target.closest?.('.clyde-multi-selected');
-    if (hitMulti && !e.target.closest?.('.clyde-code-actions, select, button') && selectedBlocks.includes(hitMulti)) {
+    const codeHead = e.target.closest?.('.osmium-code-head');
+    const hitChip = e.target.closest?.('.osmium-def-chip, .osmium-tag, .osmium-attn-badge');
+    const hitMulti = e.target.closest?.('.osmium-multi-selected');
+    if (hitMulti && !e.target.closest?.('.osmium-code-actions, select, button') && selectedBlocks.includes(hitMulti)) {
       draggedBlockGroup = getOrderedSelectedBlocks();
       e.dataTransfer.effectAllowed = 'move';
-      try { e.dataTransfer.setData('text/clyde-group', String(draggedBlockGroup.length)); } catch {}
+      try { e.dataTransfer.setData('text/osmium-group', String(draggedBlockGroup.length)); } catch {}
       draggedBlockGroup.forEach(el => el.classList.add('dragging', 'ios-wiggle'));
       if (multiMoveBar) {
         multiMoveBar.style.opacity = '0.25';
@@ -2690,12 +2741,12 @@
       defHoverTooltip.classList.remove('open');
       return;
     }
-    if (codeHead && !e.target.closest?.('.clyde-code-actions, select, button')) {
-      const wrap = codeHead.closest('.clyde-code-wrap');
+    if (codeHead && !e.target.closest?.('.osmium-code-actions, select, button')) {
+      const wrap = codeHead.closest('.osmium-code-wrap');
       if (wrap) {
         draggedCodeWrap = wrap;
         e.dataTransfer.effectAllowed = 'move';
-        try { e.dataTransfer.setData('text/clyde-block', '1'); } catch {}
+        try { e.dataTransfer.setData('text/osmium-block', '1'); } catch {}
         wrap.classList.add('dragging', 'ios-wiggle');
         defHoverTooltip.classList.remove('open');
         return;
@@ -2704,7 +2755,7 @@
     if (!hitChip) return;
     draggedInlineChip = hitChip;
     e.dataTransfer.effectAllowed = 'move';
-    try { e.dataTransfer.setData('text/clyde-chip', '1'); } catch {}
+    try { e.dataTransfer.setData('text/osmium-chip', '1'); } catch {}
     hitChip.classList.add('dragging', 'ios-wiggle');
     defHoverTooltip.classList.remove('open');
   });
@@ -2720,7 +2771,7 @@
         const r = document.caretRangeFromPoint?.(e.clientX, e.clientY);
         if (r && writeEditor.contains(r.startContainer)) {
           const host = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
-          if (host?.closest('.clyde-page-inner') && !draggedBlockGroup.some(c => c.contains(host)) && !host.closest('[contenteditable="false"]')) {
+          if (host?.closest('.osmium-page-inner') && !draggedBlockGroup.some(c => c.contains(host)) && !host.closest('[contenteditable="false"]')) {
             const sel = window.getSelection();
             sel.removeAllRanges();
             sel.addRange(r);
@@ -2728,7 +2779,7 @@
         }
         return;
       }
-      const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+      const targetPage = e.target.closest?.('.osmium-page-inner') || e.target.closest?.('.osmium-page')?.querySelector('.osmium-page-inner');
       if (!targetPage) return;
       const moveBlocks = getMovableBlockList(draggedBlockGroup);
       let targetBlk = getTopBlockInPage(e.target);
@@ -2740,7 +2791,7 @@
       }
       if (targetBlk && !moveBlocks.includes(targetBlk)) {
         const r = targetBlk.getBoundingClientRect();
-        targetBlk.classList.add(e.clientY < r.top + r.height / 2 ? 'clyde-block-drop-before' : 'clyde-block-drop-after');
+        targetBlk.classList.add(e.clientY < r.top + r.height / 2 ? 'osmium-block-drop-before' : 'osmium-block-drop-after');
       }
       return;
     }
@@ -2748,14 +2799,14 @@
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       clearBlockDropIndicators();
-      const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+      const targetPage = e.target.closest?.('.osmium-page-inner') || e.target.closest?.('.osmium-page')?.querySelector('.osmium-page-inner');
       if (!targetPage) return;
-      let targetBlk = e.target.closest?.('.clyde-page-inner > *');
+      let targetBlk = e.target.closest?.('.osmium-page-inner > *');
       if (targetBlk && (targetBlk === draggedCodeWrap || !targetPage.contains(targetBlk))) targetBlk = null;
       if (!targetBlk) targetBlk = [...targetPage.children].find(ch => ch !== draggedCodeWrap && ch.getBoundingClientRect().bottom >= e.clientY);
       if (targetBlk && targetBlk !== draggedCodeWrap) {
         const r = targetBlk.getBoundingClientRect();
-        targetBlk.classList.add(e.clientY < r.top + r.height / 2 ? 'clyde-block-drop-before' : 'clyde-block-drop-after');
+        targetBlk.classList.add(e.clientY < r.top + r.height / 2 ? 'osmium-block-drop-before' : 'osmium-block-drop-after');
       }
       return;
     }
@@ -2765,7 +2816,7 @@
     const r = document.caretRangeFromPoint?.(e.clientX, e.clientY);
     if (r && writeEditor.contains(r.startContainer)) {
       const host = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
-      if (host?.closest('.clyde-page-inner') && !draggedInlineChip.contains(host) && !host.closest('[contenteditable="false"]')) {
+      if (host?.closest('.osmium-page-inner') && !draggedInlineChip.contains(host) && !host.closest('[contenteditable="false"]')) {
         const sel = window.getSelection();
         sel.removeAllRanges();
         sel.addRange(r);
@@ -2791,7 +2842,7 @@
       const allChips = group.every(isInlineChipEl);
       if (allChips) {
         let dropRange = document.caretRangeFromPoint?.(e.clientX, e.clientY);
-        const hitChip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
+        const hitChip = e.target.closest?.('.osmium-def-chip, .osmium-tag, .osmium-attn-badge');
         if (hitChip && !group.includes(hitChip) && writeEditor.contains(hitChip)) {
           const rect = hitChip.getBoundingClientRect();
           dropRange = document.createRange();
@@ -2801,12 +2852,12 @@
         }
         if (!dropRange || !writeEditor.contains(dropRange.startContainer)) return;
         const dropHost = dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement;
-        const targetPage = dropHost?.closest('.clyde-page-inner');
+        const targetPage = dropHost?.closest('.osmium-page-inner');
         if (!targetPage || group.some(c => c.contains(dropRange.startContainer))) return;
-        if (dropHost?.closest('.clyde-code-wrap, .clyde-toc')) return;
+        if (dropHost?.closest('.osmium-code-wrap, .osmium-toc')) return;
 
         const marker = document.createElement('span');
-        marker.dataset.clydeDrop = '1';
+        marker.dataset.osmiumDrop = '1';
         dropRange.insertNode(marker);
         const frag = document.createDocumentFragment();
         group.forEach((chip, i) => {
@@ -2822,7 +2873,7 @@
         hydrateInlineChips();
         setMultiBlocks(group);
       } else {
-        const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+        const targetPage = e.target.closest?.('.osmium-page-inner') || e.target.closest?.('.osmium-page')?.querySelector('.osmium-page-inner');
         if (!targetPage) return;
         const moveBlocks = getMovableBlockList(group);
         let targetBlk = getTopBlockInPage(e.target);
@@ -2840,7 +2891,7 @@
           targetPage.append(...moveBlocks);
         }
         const lastB = moveBlocks[moveBlocks.length - 1];
-        if (lastB?.classList.contains('clyde-code-wrap') && !lastB.nextElementSibling) {
+        if (lastB?.classList.contains('osmium-code-wrap') && !lastB.nextElementSibling) {
           const p = document.createElement('p');
           p.innerHTML = '<br>';
           lastB.after(p);
@@ -2863,9 +2914,9 @@
       draggedCodeWrap = null;
       clearBlockDropIndicators();
 
-      const targetPage = e.target.closest?.('.clyde-page-inner') || e.target.closest?.('.clyde-page')?.querySelector('.clyde-page-inner');
+      const targetPage = e.target.closest?.('.osmium-page-inner') || e.target.closest?.('.osmium-page')?.querySelector('.osmium-page-inner');
       if (!targetPage) return;
-      let targetBlk = e.target.closest?.('.clyde-page-inner > *');
+      let targetBlk = e.target.closest?.('.osmium-page-inner > *');
       if (targetBlk === wrap) return;
       if (!targetBlk) targetBlk = [...targetPage.children].find(ch => ch !== wrap && ch.getBoundingClientRect().bottom >= e.clientY) || targetPage.lastElementChild;
 
@@ -2881,7 +2932,7 @@
         p.innerHTML = '<br>';
         wrap.after(p);
       }
-      const pre = wrap.querySelector('.clyde-code-pre');
+      const pre = wrap.querySelector('.osmium-code-pre');
       if (pre) placeCaretAtStart(pre);
       paginatePages();
       pushHistorySnapshot(true);
@@ -2897,7 +2948,7 @@
     draggedInlineChip = null;
 
     let dropRange = document.caretRangeFromPoint?.(e.clientX, e.clientY);
-    const hitChip = e.target.closest?.('.clyde-def-chip, .clyde-tag, .clyde-attn-badge');
+    const hitChip = e.target.closest?.('.osmium-def-chip, .osmium-tag, .osmium-attn-badge');
     if (hitChip && hitChip !== chip && writeEditor.contains(hitChip)) {
       const rect = hitChip.getBoundingClientRect();
       dropRange = document.createRange();
@@ -2907,12 +2958,12 @@
     }
 
     if (!dropRange || !writeEditor.contains(dropRange.startContainer)) return;
-    const targetPage = (dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement)?.closest('.clyde-page-inner');
+    const targetPage = (dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement)?.closest('.osmium-page-inner');
     if (!targetPage || chip.contains(dropRange.startContainer)) return;
-    if ((dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement)?.closest('.clyde-code-wrap, .clyde-toc')) return;
+    if ((dropRange.startContainer.nodeType === 1 ? dropRange.startContainer : dropRange.startContainer.parentElement)?.closest('.osmium-code-wrap, .osmium-toc')) return;
 
     const marker = document.createElement('span');
-    marker.dataset.clydeDrop = '1';
+    marker.dataset.osmiumDrop = '1';
     dropRange.insertNode(marker);
     chip.remove();
     marker.replaceWith(chip);
@@ -2962,7 +3013,7 @@
   });
 
   writeEditor.addEventListener('mouseover', (e) => {
-    const chip = e.target.closest('.clyde-def-chip');
+    const chip = e.target.closest('.osmium-def-chip');
     if (!chip || draggedInlineChip) return;
     if (chip.hasAttribute('title')) chip.removeAttribute('title');
     defTooltipWord.textContent = chip.textContent;
@@ -2980,11 +3031,11 @@
   });
 
   writeEditor.addEventListener('mouseout', (e) => {
-    if (e.target.closest('.clyde-def-chip')) defHoverTooltip.classList.remove('open');
+    if (e.target.closest('.osmium-def-chip')) defHoverTooltip.classList.remove('open');
   });
 
   writeEditor.addEventListener('dblclick', (e) => {
-    const chip = e.target.closest('.clyde-def-chip');
+    const chip = e.target.closest('.osmium-def-chip');
     if (chip) {
       e.preventDefault();
       openDefModal(chip);
@@ -3030,7 +3081,7 @@
       writeEditor.dispatchEvent(new Event('input'));
     } else {
       const chip = document.createElement('span');
-      chip.className = 'clyde-def-chip';
+      chip.className = 'osmium-def-chip';
       chip.contentEditable = 'false';
       chip.draggable = true;
       chip.setAttribute('data-def', def);
@@ -3039,7 +3090,7 @@
 
       const sel = window.getSelection();
       if (savedDefRange && writeEditor.contains(savedDefRange.startContainer)) {
-        const targetPage = (savedDefRange.startContainer.nodeType === 1 ? savedDefRange.startContainer : savedDefRange.startContainer.parentElement)?.closest('.clyde-page-inner');
+        const targetPage = (savedDefRange.startContainer.nodeType === 1 ? savedDefRange.startContainer : savedDefRange.startContainer.parentElement)?.closest('.osmium-page-inner');
         if (targetPage) { lastFocusedPage = targetPage; targetPage.focus(); }
         sel.removeAllRanges();
         sel.addRange(savedDefRange);
@@ -3082,7 +3133,7 @@
 
   function insertInlineTag() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, '<span class="clyde-tag" contenteditable="false" draggable="true" data-color="iris" title="Cliquer pour changer la couleur · Glisser pour déplacer">Étiquette</span>&nbsp;');
+    document.execCommand('insertHTML', false, '<span class="osmium-tag" contenteditable="false" draggable="true" data-color="iris" title="Cliquer pour changer la couleur · Glisser pour déplacer">Étiquette</span>&nbsp;');
     hydrateInlineChips();
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
@@ -3090,7 +3141,7 @@
 
   function insertTwoColumns() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, '<div class="clyde-cols-2"><div class="clyde-col-pane"><strong>Colonne 1</strong><p>Texte ici...</p></div><div class="clyde-col-pane"><strong>Colonne 2</strong><p>Texte ici...</p></div></div><p><br></p>');
+    document.execCommand('insertHTML', false, '<div class="osmium-cols-2"><div class="osmium-col-pane"><strong>Colonne 1</strong><p>Texte ici...</p></div><div class="osmium-col-pane"><strong>Colonne 2</strong><p>Texte ici...</p></div></div><p><br></p>');
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
   }
@@ -3182,7 +3233,7 @@
       if (last < clean.length) html += escapeHtml(clean.slice(last));
     }
 
-    if (clean.length === 0 || clean.endsWith('\n')) html += '<br class="clyde-code-eol">';
+    if (clean.length === 0 || clean.endsWith('\n')) html += '<br class="osmium-code-eol">';
     return html;
   }
 
@@ -3193,7 +3244,7 @@
       if (node.nodeType === Node.TEXT_NODE) { out += node.nodeValue; return; }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       if (node.tagName === 'BR') {
-        if (!node.classList.contains('clyde-code-eol')) out += '\n';
+        if (!node.classList.contains('osmium-code-eol')) out += '\n';
         return;
       }
       const isLineBox = node !== preEl && (node.tagName === 'DIV' || node.tagName === 'P');
@@ -3213,7 +3264,7 @@
     const countNodeChars = (n) => {
       if (n.nodeType === Node.TEXT_NODE) count += n.nodeValue.length;
       else if (n.nodeType === Node.ELEMENT_NODE) {
-        if (n.tagName === 'BR') { if (!n.classList.contains('clyde-code-eol')) count += 1; }
+        if (n.tagName === 'BR') { if (!n.classList.contains('osmium-code-eol')) count += 1; }
         else for (const ch of n.childNodes) countNodeChars(ch);
       }
     };
@@ -3232,7 +3283,7 @@
       }
       if (node.nodeType === Node.TEXT_NODE) count += node.nodeValue.length;
       else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (node.tagName === 'BR') { if (!node.classList.contains('clyde-code-eol')) count += 1; }
+        if (node.tagName === 'BR') { if (!node.classList.contains('osmium-code-eol')) count += 1; }
         else for (const ch of node.childNodes) { walk(ch); if (found) return; }
       }
     };
@@ -3259,7 +3310,7 @@
         return false;
       }
       if (node.nodeType === Node.ELEMENT_NODE) {
-        if (node.tagName === 'BR' && !node.classList.contains('clyde-code-eol')) {
+        if (node.tagName === 'BR' && !node.classList.contains('osmium-code-eol')) {
           if (rem === 0) {
             const r = document.createRange();
             r.setStartBefore(node);
@@ -3279,7 +3330,7 @@
     };
     if (!walk(preEl)) {
       const r = document.createRange();
-      const eol = preEl.querySelector('.clyde-code-eol');
+      const eol = preEl.querySelector('.osmium-code-eol');
       if (eol) r.setStartBefore(eol);
       else { r.selectNodeContents(preEl); r.collapse(false); }
       r.collapse(true);
@@ -3289,8 +3340,8 @@
   }
 
   function highlightCodeBlock(preEl) {
-    if (!preEl || !preEl.classList.contains('clyde-code-pre')) return;
-    const wrap = preEl.closest('.clyde-code-wrap');
+    if (!preEl || !preEl.classList.contains('osmium-code-pre')) return;
+    const wrap = preEl.closest('.osmium-code-wrap');
     const lang = wrap?.dataset?.lang || 'auto';
     const raw = extractCodeText(preEl);
     const caret = measureCodeCaret(preEl);
@@ -3309,7 +3360,7 @@
     preEl.focus();
     const r = document.createRange();
     r.setStart(preEl, 0);
-    const eol = preEl.querySelector('.clyde-code-eol');
+    const eol = preEl.querySelector('.osmium-code-eol');
     if (eol) r.setEndBefore(eol);
     else r.setEnd(preEl, preEl.childNodes.length);
     const sel = window.getSelection();
@@ -3323,16 +3374,16 @@
     const sizes = ['7pt','8pt','9pt','10pt','11pt','12pt','14pt','16pt'];
     const opts = langs.map(([v, l]) => `<option value="${v}"${v === langVal ? ' selected' : ''}>${l}</option>`).join('');
     const sOpts = sizes.map(s => `<option value="${s}"${s === sizeVal ? ' selected' : ''}>${s.replace('pt', ' pt')}</option>`).join('');
-    return `<div class="clyde-code-dots" aria-hidden="true"><span class="clyde-dot-r"></span><span class="clyde-dot-y"></span><span class="clyde-dot-g"></span></div><div class="clyde-code-actions"><select class="clyde-code-size" title="Taille du code">${sOpts}</select><select class="clyde-code-lang" title="Langage">${opts}</select><button type="button" class="clyde-code-copy" title="Copier le code" aria-label="Copier le code">${CODE_COPY_SVG}</button></div>`;
+    return `<div class="osmium-code-dots" aria-hidden="true"><span class="osmium-dot-r"></span><span class="osmium-dot-y"></span><span class="osmium-dot-g"></span></div><div class="osmium-code-actions"><select class="osmium-code-size" title="Taille du code">${sOpts}</select><select class="osmium-code-lang" title="Langage">${opts}</select><button type="button" class="osmium-code-copy" title="Copier le code" aria-label="Copier le code">${CODE_COPY_SVG}</button></div>`;
   }
 
   function setCodeBlockSize(preEl, pt) {
     if (!preEl) return;
     const size = pt || '9pt';
-    const wrap = preEl.closest('.clyde-code-wrap');
+    const wrap = preEl.closest('.osmium-code-wrap');
     if (wrap) {
       wrap.dataset.size = size;
-      const sizeSel = wrap.querySelector('.clyde-code-size');
+      const sizeSel = wrap.querySelector('.osmium-code-size');
       if (sizeSel) {
         if (![...sizeSel.options].some(o => o.value === size)) {
           const opt = document.createElement('option');
@@ -3347,23 +3398,23 @@
   }
 
   function hydrateCodeBlocks() {
-    writeEditor.querySelectorAll('.clyde-code-wrap').forEach(wrap => {
+    writeEditor.querySelectorAll('.osmium-code-wrap').forEach(wrap => {
       const lang = wrap.dataset.lang || 'auto';
-      const size = wrap.dataset.size || wrap.querySelector('.clyde-code-pre')?.style?.fontSize || '9pt';
+      const size = wrap.dataset.size || wrap.querySelector('.osmium-code-pre')?.style?.fontSize || '9pt';
       wrap.dataset.size = size;
-      const head = wrap.querySelector('.clyde-code-head');
-      if (head && (!head.querySelector('.clyde-code-dots') || !head.querySelector('.clyde-code-actions') || !head.querySelector('.clyde-code-size'))) {
+      const head = wrap.querySelector('.osmium-code-head');
+      if (head && (!head.querySelector('.osmium-code-dots') || !head.querySelector('.osmium-code-actions') || !head.querySelector('.osmium-code-size'))) {
         head.innerHTML = buildCodeHeadHtml(lang, size);
       }
       if (head) head.draggable = true;
-      const copyBtn = wrap.querySelector('.clyde-code-copy');
+      const copyBtn = wrap.querySelector('.osmium-code-copy');
       if (copyBtn && !copyBtn.querySelector('svg')) copyBtn.innerHTML = CODE_COPY_SVG;
-      const sel = wrap.querySelector('.clyde-code-lang');
+      const sel = wrap.querySelector('.osmium-code-lang');
       if (sel) {
         sel.value = lang;
         [...sel.options].forEach(o => { o.selected = (o.value === lang); });
       }
-      const pre = wrap.querySelector('.clyde-code-pre');
+      const pre = wrap.querySelector('.osmium-code-pre');
       if (pre) {
         pre.contentEditable = 'true';
         pre.spellcheck = false;
@@ -3376,7 +3427,7 @@
   function insertCodeBlock(initialLang = 'auto') {
     focusWriteEditor();
     const sel = window.getSelection();
-    const curPre = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('.clyde-code-pre');
+    const curPre = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('.osmium-code-pre');
     if (curPre) return;
 
     let sample = '';
@@ -3386,7 +3437,7 @@
     } else {
       sample = '# Exemple\nfunction hello(name) {\n  return `Bonjour ${name}`;\n}';
     }
-    const html = `<div class="clyde-code-wrap" data-lang="${initialLang}" data-size="9pt"><div class="clyde-code-head" contenteditable="false">${buildCodeHeadHtml(initialLang, '9pt')}</div><pre class="clyde-code-pre" contenteditable="true" spellcheck="false" style="font-size:9pt">${tokenizeCodeHtml(sample, initialLang)}</pre></div><p><br></p>`;
+    const html = `<div class="osmium-code-wrap" data-lang="${initialLang}" data-size="9pt"><div class="osmium-code-head" contenteditable="false">${buildCodeHeadHtml(initialLang, '9pt')}</div><pre class="osmium-code-pre" contenteditable="true" spellcheck="false" style="font-size:9pt">${tokenizeCodeHtml(sample, initialLang)}</pre></div><p><br></p>`;
 
     const blk = sel?.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest('h1,h2,h3,p,blockquote');
     if (blk && writeEditor.contains(blk) && !blk.textContent.trim()) {
@@ -3396,12 +3447,12 @@
       const wrapEl = tmp.firstElementChild;
       while (tmp.firstChild) frag.appendChild(tmp.firstChild);
       blk.replaceWith(frag);
-      const pre = wrapEl?.querySelector('.clyde-code-pre');
+      const pre = wrapEl?.querySelector('.osmium-code-pre');
       if (pre) { pre.focus(); restoreCodeCaret(pre, sample.length); }
     } else {
       document.execCommand('insertHTML', false, html);
-      const wraps = writeEditor.querySelectorAll('.clyde-code-wrap');
-      const lastPre = wraps[wraps.length - 1]?.querySelector('.clyde-code-pre');
+      const wraps = writeEditor.querySelectorAll('.osmium-code-wrap');
+      const lastPre = wraps[wraps.length - 1]?.querySelector('.osmium-code-pre');
       if (lastPre) { lastPre.focus(); restoreCodeCaret(lastPre, sample.length); }
     }
     hydrateCodeBlocks();
@@ -3410,13 +3461,13 @@
   }
 
   writeEditor.addEventListener('change', (e) => {
-    const langSel = e.target.closest?.('.clyde-code-lang');
+    const langSel = e.target.closest?.('.osmium-code-lang');
     if (langSel) {
-      const wrap = langSel.closest('.clyde-code-wrap');
+      const wrap = langSel.closest('.osmium-code-wrap');
       if (wrap) {
         wrap.dataset.lang = langSel.value;
         [...langSel.options].forEach(o => { o.selected = (o.value === langSel.value); });
-        const pre = wrap.querySelector('.clyde-code-pre');
+        const pre = wrap.querySelector('.osmium-code-pre');
         if (pre) {
           highlightCodeBlock(pre);
           pre.focus();
@@ -3426,10 +3477,10 @@
       }
       return;
     }
-    const sizeSel = e.target.closest?.('.clyde-code-size');
+    const sizeSel = e.target.closest?.('.osmium-code-size');
     if (sizeSel) {
-      const wrap = sizeSel.closest('.clyde-code-wrap');
-      const pre = wrap?.querySelector('.clyde-code-pre');
+      const wrap = sizeSel.closest('.osmium-code-wrap');
+      const pre = wrap?.querySelector('.osmium-code-pre');
       if (pre) {
         setCodeBlockSize(pre, sizeSel.value);
         paginatePages();
@@ -3444,7 +3495,7 @@
 
   function insertAttentionIcon() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, `<span class="clyde-attn-badge" contenteditable="false" draggable="true" title="Attention">${ATTN_ICON_SVG}</span>&nbsp;`);
+    document.execCommand('insertHTML', false, `<span class="osmium-attn-badge" contenteditable="false" draggable="true" title="Attention">${ATTN_ICON_SVG}</span>&nbsp;`);
     hydrateInlineChips();
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
@@ -3452,9 +3503,9 @@
 
   function createAttentionBoxEl() {
     const box = document.createElement('div');
-    box.className = 'clyde-callout callout-warn';
+    box.className = 'osmium-callout callout-warn';
     const iconSpan = document.createElement('span');
-    iconSpan.className = 'clyde-callout-title';
+    iconSpan.className = 'osmium-callout-title';
     iconSpan.contentEditable = 'false';
     iconSpan.innerHTML = ATTN_ICON_SVG;
     box.appendChild(iconSpan);
@@ -3503,7 +3554,7 @@
     }
     while (callout.lastChild?.nodeName === 'BR') {
       const prev = callout.lastChild.previousSibling;
-      if (!prev || prev.nodeName === 'BR' || prev.classList?.contains('clyde-callout-title')) break;
+      if (!prev || prev.nodeName === 'BR' || prev.classList?.contains('osmium-callout-title')) break;
       if (prev.nodeType === Node.TEXT_NODE && !prev.nodeValue.replace(/[\u200B\s]/g, '')) break;
       callout.lastChild.remove();
     }
@@ -3522,7 +3573,7 @@
     const range = curSel && curSel.rangeCount ? curSel.getRangeAt(0) : null;
     const host = range ? (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement) : null;
     const blk = range && writeEditor.contains(range.startContainer) ? getTopBlockInPage(range.startContainer) : null;
-    if (!blk || host?.closest?.('.clyde-code-pre, pre, code, .clyde-callout')) {
+    if (!blk || host?.closest?.('.osmium-code-pre, pre, code, .osmium-callout')) {
       const { box, iconSpan } = createAttentionBoxEl();
       const page = getActivePage();
       if (page) {
@@ -3555,8 +3606,8 @@
       while (tailFrag.lastChild && (tailFrag.lastChild.nodeName === 'BR' || (tailFrag.lastChild.nodeType === Node.TEXT_NODE && !tailFrag.lastChild.nodeValue.replace(/[\u200B\s\u00A0]/g, '')))) {
         tailFrag.lastChild.remove();
       }
-      const hasHead = !!(blk.textContent.replace(/[\u200B\s\u00A0]/g, '') || blk.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
-      const hasTail = !!(tailFrag.textContent.replace(/[\u200B\s\u00A0]/g, '') || tailFrag.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+      const hasHead = !!(blk.textContent.replace(/[\u200B\s\u00A0]/g, '') || blk.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
+      const hasTail = !!(tailFrag.textContent.replace(/[\u200B\s\u00A0]/g, '') || tailFrag.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
       if (hasTail) {
         firstMoved = tailFrag.firstChild;
         box.appendChild(tailFrag);
@@ -3582,7 +3633,7 @@
   function replaceRangeWithAttnBox(textNode, start, end) {
     const blk = getTopBlockInPage(textNode);
     const host = textNode.parentElement;
-    if (!blk || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(blk.tagName) || blk.className || host?.closest?.('td, th, li, .clyde-formula-box, .clyde-check-row, .clyde-callout')) {
+    if (!blk || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(blk.tagName) || blk.className || host?.closest?.('td, th, li, .osmium-formula-box, .osmium-check-row, .osmium-callout')) {
       replaceRangeWithAttnBadge(textNode, start, end);
       return;
     }
@@ -3607,10 +3658,10 @@
     while (blk.lastChild && (blk.lastChild.nodeName === 'BR' || (blk.lastChild.nodeType === Node.TEXT_NODE && !blk.lastChild.nodeValue.replace(/[\u200B\s\u00A0]/g, '')))) {
       blk.lastChild.remove();
     }
-    const hasHead = !!(blk.textContent.replace(/[\u200B\s\u00A0]/g, '') || blk.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+    const hasHead = !!(blk.textContent.replace(/[\u200B\s\u00A0]/g, '') || blk.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
 
     const { box, iconSpan } = createAttentionBoxEl();
-    const hasTail = !!(tailFrag.textContent.replace(/[\u200B\s\u00A0]/g, '') || tailFrag.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+    const hasTail = !!(tailFrag.textContent.replace(/[\u200B\s\u00A0]/g, '') || tailFrag.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
     let firstMoved = null;
     if (hasTail) {
       firstMoved = tailFrag.firstChild;
@@ -3633,7 +3684,7 @@
     const frag = document.createDocumentFragment();
     if (start > 0) frag.appendChild(document.createTextNode(full.slice(0, start)));
     const badge = document.createElement('span');
-    badge.className = 'clyde-attn-badge';
+    badge.className = 'osmium-attn-badge';
     badge.contentEditable = 'false';
     badge.draggable = true;
     badge.title = 'Attention';
@@ -3652,7 +3703,7 @@
 
   function insertFormulaBox() {
     focusWriteEditor();
-    document.execCommand('insertHTML', false, '<div class="clyde-formula-box">E = mc<sup>2</sup></div><p><br></p>');
+    document.execCommand('insertHTML', false, '<div class="osmium-formula-box">E = mc<sup>2</sup></div><p><br></p>');
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
   }
@@ -3660,10 +3711,10 @@
   function insertTableOfContents() {
     const headings = [...writeEditor.querySelectorAll('h1, h2, h3')];
     const itemsHtml = headings.length
-      ? headings.map((h, i) => `<div class="clyde-toc-item" data-hidx="${i}" style="padding-left:${h.tagName === 'H1' ? 0 : h.tagName === 'H2' ? 12 : 24}px">• ${escapeHtml(h.textContent)}</div>`).join('')
-      : '<div class="clyde-toc-item">Ajoutez des titres (H1, H2, H3) pour générer le sommaire</div>';
+      ? headings.map((h, i) => `<div class="osmium-toc-item" data-hidx="${i}" style="padding-left:${h.tagName === 'H1' ? 0 : h.tagName === 'H2' ? 12 : 24}px">• ${escapeHtml(h.textContent)}</div>`).join('')
+      : '<div class="osmium-toc-item">Ajoutez des titres (H1, H2, H3) pour générer le sommaire</div>';
     focusWriteEditor();
-    document.execCommand('insertHTML', false, `<div class="clyde-toc" contenteditable="false"><div class="clyde-toc-title">Sommaire</div>${itemsHtml}</div><p><br></p>`);
+    document.execCommand('insertHTML', false, `<div class="osmium-toc" contenteditable="false"><div class="osmium-toc-title">Sommaire</div>${itemsHtml}</div><p><br></p>`);
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
   }
@@ -3697,7 +3748,7 @@
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
     if (node.nodeType !== Node.TEXT_NODE) { slashMenu.classList.remove('open'); return; }
-    if (node.parentElement?.closest('pre, code, .clyde-code-pre')) { slashMenu.classList.remove('open'); return; }
+    if (node.parentElement?.closest('pre, code, .osmium-code-pre')) { slashMenu.classList.remove('open'); return; }
     const before = node.textContent.slice(0, range.startOffset);
     const match = before.match(/(?:^|\s)\/([a-zA-Z0-9éèêà]*)$/);
     if (match) {
@@ -3733,9 +3784,9 @@
   writeEditor.addEventListener('input', (e) => {
     const sel = window.getSelection();
     const anchorEl = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
-    const codePre = e.target.closest?.('.clyde-code-pre') || anchorEl?.closest?.('.clyde-code-pre');
+    const codePre = e.target.closest?.('.osmium-code-pre') || anchorEl?.closest?.('.osmium-code-pre');
     if (codePre) highlightCodeBlock(codePre);
-    const inCalloutEl = e.target.closest?.('.clyde-callout') || anchorEl?.closest?.('.clyde-callout');
+    const inCalloutEl = e.target.closest?.('.osmium-callout') || anchorEl?.closest?.('.osmium-callout');
     if (inCalloutEl) normalizeCalloutContent(inCalloutEl);
     const smartConverted = handleSmartScripts(writeEditor, e.inputType || '');
     checkSlashTrigger();
@@ -3776,7 +3827,7 @@
     if (!curSel || !curSel.rangeCount || !writeEditor.contains(curSel.getRangeAt(0).startContainer)) return;
     const range = curSel.getRangeAt(0);
     const host = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-    if (host?.closest('.clyde-code-pre, pre, code')) return;
+    if (host?.closest('.osmium-code-pre, pre, code')) return;
     const blk = getTopBlockInPage(range.startContainer);
     if (!blk) {
       document.execCommand('insertHorizontalRule', false, null);
@@ -3796,8 +3847,8 @@
       const tailFrag = tailRange.extractContents();
       const tailTmp = document.createElement('p');
       tailTmp.appendChild(tailFrag);
-      const hasTail = !!(tailTmp.textContent.replace(/\u200B/g, '').trim() || tailTmp.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
-      const blkHasHead = !!(blk.textContent.replace(/\u200B/g, '').trim() || blk.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+      const hasTail = !!(tailTmp.textContent.replace(/\u200B/g, '').trim() || tailTmp.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
+      const blkHasHead = !!(blk.textContent.replace(/\u200B/g, '').trim() || blk.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
       if (!blkHasHead) {
         blk.replaceWith(hr);
       } else {
@@ -3818,7 +3869,7 @@
   function convertTripleDashToHr(textNode, caretOffset) {
     if (!textNode || textNode.nodeType !== Node.TEXT_NODE || !writeEditor.contains(textNode)) return false;
     const host = textNode.parentElement;
-    if (!host || host.closest('sub, sup, pre, code, .clyde-code-pre, .clyde-ascii, .clyde-attn-badge, .clyde-def-chip, .clyde-tag, .clyde-formula-box, .clyde-callout, .clyde-check-row, td, th, li')) return false;
+    if (!host || host.closest('sub, sup, pre, code, .osmium-code-pre, .osmium-ascii, .osmium-attn-badge, .osmium-def-chip, .osmium-tag, .osmium-formula-box, .osmium-callout, .osmium-check-row, td, th, li')) return false;
     const before = textNode.textContent.slice(0, caretOffset);
     const after = textNode.textContent.slice(caretOffset);
     if (!/^[\s\u00A0\u200B]*---[\s\u00A0]*$/.test(before)) return false;
@@ -3827,7 +3878,7 @@
     const blk = getTopBlockInPage(textNode);
     if (!blk || !['P', 'DIV', 'H1', 'H2', 'H3'].includes(blk.tagName) || blk.className) return false;
 
-    const hasMediaOrChip = !!blk.querySelector('img,table,hr,pre,details,.clyde-def-chip,.clyde-tag,.clyde-attn-badge');
+    const hasMediaOrChip = !!blk.querySelector('img,table,hr,pre,details,.osmium-def-chip,.osmium-tag,.osmium-attn-badge');
     const wholeBlkNorm = blk.textContent.replace(/[\s\u00A0\u200B]/g, '');
     if (wholeBlkNorm === '---' && !hasMediaOrChip) {
       pushHistorySnapshot(true);
@@ -3863,7 +3914,7 @@
         blk.after(hr);
         const tailP = document.createElement('p');
         tailNodes.forEach(n => tailP.appendChild(n));
-        const hasTail = !!(tailP.textContent.replace(/[\s\u00A0\u200B]/g, '').trim() || tailP.querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge'));
+        const hasTail = !!(tailP.textContent.replace(/[\s\u00A0\u200B]/g, '').trim() || tailP.querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge'));
         if (hasTail) {
           hr.after(tailP);
           placeCaretAtStart(tailP);
@@ -3882,7 +3933,7 @@
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
     if (node.nodeType !== Node.TEXT_NODE || !targetEl.contains(node)) return false;
-    if (node.parentElement && node.parentElement.closest('sub, sup, pre, code, .clyde-code-pre, .clyde-attn-badge, .clyde-callout')) return false;
+    if (node.parentElement && node.parentElement.closest('sub, sup, pre, code, .osmium-code-pre, .osmium-attn-badge, .osmium-callout')) return false;
 
     if (!inputType || !inputType.startsWith('delete')) {
       if (convertTripleDashToHr(node, range.startOffset)) {
@@ -3902,7 +3953,7 @@
         const lr = document.createRange();
         lr.setStart(inBlk, 0);
         lr.setEnd(node, 0);
-        if (!lr.toString().replace(/[\s\u00A0\u200B\n]/g, '') && !lr.cloneContents().querySelector('img,.clyde-def-chip,.clyde-tag,.clyde-attn-badge')) {
+        if (!lr.toString().replace(/[\s\u00A0\u200B\n]/g, '') && !lr.cloneContents().querySelector('img,.osmium-def-chip,.osmium-tag,.osmium-attn-badge')) {
           atLineStart = true;
         }
       }
@@ -3971,11 +4022,11 @@
     try {
       const sel = window.getSelection();
       const anchorEl = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement) : null;
-      const codePre = anchorEl?.closest?.('.clyde-code-pre');
-      const warnCallout = anchorEl?.closest?.('.clyde-callout.callout-warn');
+      const codePre = anchorEl?.closest?.('.osmium-code-pre');
+      const warnCallout = anchorEl?.closest?.('.osmium-callout.callout-warn');
       const fsSel = document.getElementById('fontSizeSelect');
       if (codePre && fsSel) {
-        const curSize = codePre.closest('.clyde-code-wrap')?.dataset?.size || codePre.style.fontSize || '9pt';
+        const curSize = codePre.closest('.osmium-code-wrap')?.dataset?.size || codePre.style.fontSize || '9pt';
         if ([...fsSel.options].some(o => o.value === curSize)) fsSel.value = curSize;
       } else if (warnCallout && fsSel) {
         const sizedAncestor = anchorEl?.closest?.('[style*="font-size"], font[size]');
@@ -4043,15 +4094,15 @@
     const walk = (node) => {
       if (node.nodeType === Node.TEXT_NODE) return node.textContent;
       if (node.nodeType !== Node.ELEMENT_NODE) return '';
-      if (node.classList?.contains('clyde-code-wrap')) {
+      if (node.classList?.contains('osmium-code-wrap')) {
         const lang = node.dataset.lang && node.dataset.lang !== 'auto' ? node.dataset.lang : '';
-        const pre = node.querySelector('.clyde-code-pre');
+        const pre = node.querySelector('.osmium-code-pre');
         return `\n\`\`\`${lang}\n${extractCodeText(pre).replace(/\n$/, '')}\n\`\`\`\n\n`;
       }
-      if (node.classList?.contains('clyde-code-head')) return '';
-      if (node.classList?.contains('clyde-attn-badge')) return '⚠ ';
-      if (node.classList?.contains('clyde-callout-title')) return '⚠ ';
-      if (node.classList?.contains('clyde-callout')) return `> ${[...node.childNodes].map(walk).join('').trim()}\n\n`;
+      if (node.classList?.contains('osmium-code-head')) return '';
+      if (node.classList?.contains('osmium-attn-badge')) return '⚠ ';
+      if (node.classList?.contains('osmium-callout-title')) return '⚠ ';
+      if (node.classList?.contains('osmium-callout')) return `> ${[...node.childNodes].map(walk).join('').trim()}\n\n`;
       const inner = [...node.childNodes].map(walk).join('');
       const tag = node.tagName;
       if (tag === 'PRE') return `\n\`\`\`\n${extractCodeText(node).replace(/\n$/, '')}\n\`\`\`\n\n`;
@@ -4104,7 +4155,7 @@
       saveAs: !!forceSaveAs,
       name: writeTitle.value,
       content: html,
-      ext: '.clyde'
+      ext: '.osmium'
     });
   }
 
@@ -4112,13 +4163,13 @@
     exportPopover.classList.remove('open');
     quickSaveWrite(false);
   });
-  document.getElementById('expClyde').addEventListener('click', () => {
+  document.getElementById('expOsmium').addEventListener('click', () => {
     exportPopover.classList.remove('open');
     quickSaveWrite(true);
   });
   document.getElementById('expHtml').addEventListener('click', () => {
     exportPopover.classList.remove('open');
-    const codeCss = `.clyde-code-wrap{margin:10px 0;border-radius:10px;overflow:hidden;background:#141418;border:1px solid #2e2e36}.clyde-code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:#1d1d24;color:#a7a4b5;font-size:11px}.clyde-code-dots{display:inline-flex;gap:5px}.clyde-code-dots span{width:9px;height:9px;border-radius:50%;display:inline-block}.clyde-dot-r{background:#ff5f57}.clyde-dot-y{background:#febc2e}.clyde-dot-g{background:#28c840}.clyde-code-head button{display:none}.clyde-code-head select{background:transparent;border:none;color:inherit}.clyde-code-pre{margin:0;padding:10px 14px;color:#e8e6f0;font-family:Consolas,monospace;font-size:9pt;line-height:1.45;overflow-x:auto}.tok-kw{color:#c084fc}.tok-str{color:#86efac}.tok-num{color:#fb923c}.tok-fn{color:#60a5fa}.tok-type{color:#facc15}.tok-tag{color:#f472b6}.tok-attr{color:#7dd3fc}.tok-prop{color:#38bdf8}.tok-var{color:#fca5a5}.tok-cm{color:#9c9ca8;opacity:.74;font-style:italic}.tok-op{color:#a1a1aa}`;
+    const codeCss = `.osmium-code-wrap{margin:10px 0;border-radius:10px;overflow:hidden;background:#141418;border:1px solid #2e2e36}.osmium-code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:#1d1d24;color:#a7a4b5;font-size:11px}.osmium-code-dots{display:inline-flex;gap:5px}.osmium-code-dots span{width:9px;height:9px;border-radius:50%;display:inline-block}.osmium-dot-r{background:#ff5f57}.osmium-dot-y{background:#febc2e}.osmium-dot-g{background:#28c840}.osmium-code-head button{display:none}.osmium-code-head select{background:transparent;border:none;color:inherit}.osmium-code-pre{margin:0;padding:10px 14px;color:#e8e6f0;font-family:Consolas,monospace;font-size:9pt;line-height:1.45;overflow-x:auto}.tok-kw{color:#c084fc}.tok-str{color:#86efac}.tok-num{color:#fb923c}.tok-fn{color:#60a5fa}.tok-type{color:#facc15}.tok-tag{color:#f472b6}.tok-attr{color:#7dd3fc}.tok-prop{color:#38bdf8}.tok-var{color:#fca5a5}.tok-cm{color:#9c9ca8;opacity:.74;font-style:italic}.tok-op{color:#a1a1aa}`;
     const standalone = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(writeTitle.value)}</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;line-height:1.35;color:#1c1c1a;padding:0 20px}sub,sup{font-size:.74em}${codeCss}</style></head><body>${getWriteHtml()}</body></html>`;
     postNative({ action: 'saveFile', name: writeTitle.value, content: standalone, ext: '.html' });
   });
@@ -4160,7 +4211,7 @@
   function applyFontSizePt(pt) {
     const selBefore = window.getSelection();
     const anchorEl = selBefore?.anchorNode ? (selBefore.anchorNode.nodeType === 1 ? selBefore.anchorNode : selBefore.anchorNode.parentElement) : null;
-    const activePre = document.activeElement?.closest?.('.clyde-code-pre') || anchorEl?.closest?.('.clyde-code-pre');
+    const activePre = document.activeElement?.closest?.('.osmium-code-pre') || anchorEl?.closest?.('.osmium-code-pre');
     if (activePre && writeEditor.contains(activePre)) {
       setCodeBlockSize(activePre, pt);
       paginatePages();
@@ -4307,8 +4358,8 @@
   function applyPageConfig(cfg) {
     const c = getCurrentPageConfig(cfg);
     const wantsSplit = c.orient === 'landscape-split';
-    const hasSplit = !!writeEditor.querySelector('.clyde-split-divider');
-    const hasHalfCard = !!writeEditor.querySelector('.clyde-half-card');
+    const hasSplit = !!writeEditor.querySelector('.osmium-split-divider');
+    const hasHalfCard = !!writeEditor.querySelector('.osmium-half-card');
     const layoutSel = document.getElementById('pageLayoutSelect');
     if (layoutSel) layoutSel.value = c.orient || 'portrait';
     const splitBtn = document.getElementById('btnSplitDistinct');
@@ -4426,7 +4477,7 @@
     '!':['█','█','█',' ','█']
   };
   function renderAsciiArt(txt) {
-    const clean = (txt || 'CLYDE').toUpperCase();
+    const clean = (txt || 'OSMIUM').toUpperCase();
     const lines = ['', '', '', '', ''];
     for (const ch of clean) {
       const g = ASCII_FONT[ch] || ASCII_FONT[' '];
@@ -4439,7 +4490,7 @@
   const asciiPreview = document.getElementById('asciiPreview');
   const asciiColorInput = document.getElementById('asciiColorInput');
   function openAsciiModal() {
-    asciiTextInput.value = 'CLYDE SUITE';
+    asciiTextInput.value = 'OSMIUM';
     asciiPreview.textContent = renderAsciiArt(asciiTextInput.value);
     asciiPreview.style.color = asciiColorInput.value;
     asciiModal.classList.add('open');
@@ -4455,7 +4506,7 @@
     const col = asciiColorInput.value || '#7c6bff';
     asciiModal.classList.remove('open');
     focusWriteEditor();
-    document.execCommand('insertHTML', false, `<pre class="clyde-ascii" style="color:${col};border-color:${col}55">${escapeHtml(art)}</pre><p><br></p>`);
+    document.execCommand('insertHTML', false, `<pre class="osmium-ascii" style="color:${col};border-color:${col}55">${escapeHtml(art)}</pre><p><br></p>`);
     pushHistorySnapshot(true);
     writeEditor.dispatchEvent(new Event('input'));
     playSound('script');
@@ -4492,9 +4543,9 @@
     showToast(`${count} occurrence${count > 1 ? 's' : ''} remplacée${count > 1 ? 's' : ''}`);
   });
 
-  // --- CLYDESHEET PRO (Powered by sheet.js) ---
+  // --- OSMIUM SHEET PRO (Powered by sheet.js) ---
   const sheetTitle = document.getElementById('sheetTitle');
-  window.ClydeSheet.init({
+  window.OsmiumSheet.init({
     save: () => scheduleSave(),
     postNative,
     playSound,
@@ -4504,7 +4555,7 @@
   });
 
   function openSheet(item) {
-    window.ClydeSheet.open(item);
+    window.OsmiumSheet.open(item);
     switchView('sheet');
   }
 
@@ -4514,12 +4565,12 @@
       item.title = sheetTitle.value.trim() || 'Feuille';
       item.updatedAt = Date.now();
       syncSidebarTitle(item.id, item.title);
-      postNative({ action: 'setTitle', title: `${item.title} — ClydeSuite` });
+      postNative({ action: 'setTitle', title: `${item.title} — Osmium` });
       scheduleSave();
     }
   });
 
-  // --- CLYDESLIDE ---
+  // --- OSMIUM SLIDE ---
   const slideTitle = document.getElementById('slideTitle');
   const slideThumbs = document.getElementById('slideThumbs');
   const slideCanvas = document.getElementById('slideCanvas');
@@ -4558,7 +4609,7 @@
       item.title = slideTitle.value.trim() || 'Présentation';
       item.updatedAt = Date.now();
       syncSidebarTitle(item.id, item.title);
-      postNative({ action: 'setTitle', title: `${item.title} — ClydeSuite` });
+      postNative({ action: 'setTitle', title: `${item.title} — Osmium` });
       scheduleSave();
     }
   });
@@ -4644,13 +4695,13 @@
   function renderSpotlight(query) {
     const q = query.trim().toLowerCase();
     const actions = [
-      { label: 'Nouveau ClydeWrite', hint: 'Traitement de texte', run: () => createItem('write') },
-      { label: 'Nouveau ClydeSheet', hint: 'Tableur', run: () => createItem('sheet') },
-      { label: 'Nouveau ClydeSlide', hint: 'Présentation', run: () => createItem('slide') },
-      { label: 'Ouvrir un fichier (.clyde / .clydelock / .csv)', hint: 'Ctrl+O', run: () => postNative({ action: 'openFile' }) },
+      { label: 'Nouveau Osmium Write', hint: 'Traitement de texte', run: () => createItem('write') },
+      { label: 'Nouveau Osmium Sheet', hint: 'Tableur', run: () => createItem('sheet') },
+      { label: 'Nouveau Osmium Slide', hint: 'Présentation', run: () => createItem('slide') },
+      { label: 'Ouvrir un fichier (.osmium / .osmiumlock / .csv)', hint: 'Ctrl+O', run: () => postNative({ action: 'openFile' }) },
       { label: 'Retour à l’Accueil Hub', hint: 'Hub', run: () => switchView('hub') },
       { label: soundEnabled ? 'Couper les micro-sons' : 'Activer les micro-sons', hint: 'Audio', run: () => swUiSound.click() },
-      { label: 'Paramètres ClydeSuite', hint: '⚙', run: () => { syncSettingsUi(); settingsModal.classList.add('open'); } }
+      { label: 'Paramètres Osmium', hint: '⚙', run: () => { syncSettingsUi(); settingsModal.classList.add('open'); } }
     ];
     const docEntries = items.map(it => ({ label: it.title, hint: it.type.toUpperCase(), run: () => openItem(it.id) }));
     const all = [...docEntries, ...actions].filter(e => !q || e.label.toLowerCase().includes(q) || e.hint.toLowerCase().includes(q));
@@ -4689,7 +4740,7 @@
     const inWrite = document.getElementById('view-write').classList.contains('active');
     const inSheet = document.getElementById('view-sheet').classList.contains('active');
     const inWritePage = !!document.activeElement?.closest?.('#writeEditor');
-    const inCodePre = !!(document.activeElement?.closest?.('.clyde-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-code-pre'));
+    const inCodePre = !!(document.activeElement?.closest?.('.osmium-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.osmium-code-pre'));
     const key = e.key.toLowerCase();
 
     if (e.ctrlKey && e.shiftKey && key === 'k' && inWrite && inWritePage) { e.preventDefault(); openLinkModal(); }
@@ -4714,16 +4765,16 @@
       e.preventDefault();
       moveBlockGroup(e.key === 'ArrowUp' ? -1 : 1);
     } else if (e.ctrlKey && key === 'z' && inSheet) {
-      e.preventDefault(); window.ClydeSheet.undo();
+      e.preventDefault(); window.OsmiumSheet.undo();
     } else if (e.ctrlKey && key === 'y' && inSheet) {
-      e.preventDefault(); window.ClydeSheet.redo();
+      e.preventDefault(); window.OsmiumSheet.redo();
     } else if (e.ctrlKey && key === 'z' && inWrite && inWritePage) {
       e.preventDefault();
       if (e.shiftKey) performRedo();
       else performUndo();
     } else if (e.ctrlKey && !e.altKey && !e.shiftKey && key === 'a' && inWrite && inCodePre) {
       e.preventDefault();
-      const cp = document.activeElement?.closest?.('.clyde-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.clyde-code-pre');
+      const cp = document.activeElement?.closest?.('.osmium-code-pre') || window.getSelection()?.anchorNode?.parentElement?.closest?.('.osmium-code-pre');
       selectCodeBlockAll(cp);
     } else if (e.ctrlKey && key === 'y' && inWrite && inWritePage) {
       e.preventDefault();

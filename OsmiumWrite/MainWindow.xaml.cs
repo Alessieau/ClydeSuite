@@ -6,7 +6,7 @@ using System.Windows;
 using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 
-namespace ClydeWrite;
+namespace OsmiumWrite;
 
 public partial class MainWindow : Window
 {
@@ -24,7 +24,7 @@ public partial class MainWindow : Window
         {
             var userDataFolder = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "ClydeWrite",
+                "OsmiumWrite",
                 "WebView2"
             );
             var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
@@ -32,7 +32,7 @@ public partial class MainWindow : Window
 
             var wwwroot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wwwroot");
             WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                "clyde.app",
+                "osmiumwrite.app",
                 wwwroot,
                 CoreWebView2HostResourceAccessKind.Allow
             );
@@ -41,11 +41,11 @@ public partial class MainWindow : Window
             WebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             WebView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
 
-            WebView.CoreWebView2.Navigate("https://clyde.app/index.html");
+            WebView.CoreWebView2.Navigate("https://osmiumwrite.app/index.html");
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Erreur d'initialisation WebView2 : {ex.Message}", "ClydeWrite", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show($"Erreur d'initialisation WebView2 : {ex.Message}", "Osmium Write", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -62,7 +62,7 @@ public partial class MainWindow : Window
             {
                 case "setTitle":
                     if (root.TryGetProperty("title", out var titleProp))
-                        Title = titleProp.GetString() ?? "ClydeWrite";
+                        Title = titleProp.GetString() ?? "Osmium Write";
                     break;
 
                 case "openFile":
@@ -93,7 +93,7 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog
         {
             Title = "Ouvrir un document",
-            Filter = "Documents ClydeWrite (*.clyde;*.html;*.md;*.txt)|*.clyde;*.html;*.md;*.txt|Tous les fichiers (*.*)|*.*"
+            Filter = "Documents Osmium (*.osmium;*.clyde;*.html;*.md;*.txt)|*.osmium;*.clyde;*.html;*.md;*.txt|Tous les fichiers (*.*)|*.*"
         };
 
         if (dlg.ShowDialog() == true)
@@ -122,8 +122,8 @@ public partial class MainWindow : Window
             {
                 Title = "Enregistrer le document",
                 FileName = suggestedName,
-                DefaultExt = ".clyde",
-                Filter = "Document ClydeWrite (*.clyde)|*.clyde|Page HTML (*.html)|*.html|Markdown (*.md)|*.md|Texte brut (*.txt)|*.txt"
+                DefaultExt = ".osmium",
+                Filter = "Document Osmium (*.osmium)|*.osmium|Ancien format Clyde (.clyde)|*.clyde|Page HTML (*.html)|*.html|Markdown (*.md)|*.md|Texte brut (*.txt)|*.txt"
             };
             if (dlg.ShowDialog() != true) return Task.CompletedTask;
             targetPath = dlg.FileName;

@@ -17,15 +17,22 @@ using System.Xml.Linq;
 using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 
-namespace ClydeSuite;
+namespace Osmium;
 
 public partial class MainWindow : Window
 {
-    private const string AppOrigin = "https://clydesuite.app/";
+    private const string AppOrigin = "https://osmium.app/";
+    private const string LegacyAppOrigin = "https://clydesuite.app/";
     private const int MaxImportBytes = 20 * 1024 * 1024;
-    private static readonly byte[] LockMagic = Encoding.ASCII.GetBytes("CLYDELOCK1");
+    private static readonly byte[] LockMagic = Encoding.ASCII.GetBytes("OSMIUMLOCK");
+    private static readonly byte[] LegacyLockMagic = Encoding.ASCII.GetBytes("CLYDELOCK1");
     private DispatcherTimer? _ramTimer;
     private readonly CollabService _collab;
+    private bool _migratingLegacyOrigin;
+    private string? _migrationFlagPath;
+    private string? _pendingMigratedStore;
+    private string? _pendingMigratedSound;
+    private string? _pendingMigratedKeySound;
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -94,15 +101,36 @@ public partial class MainWindow : Window
         catch { /* Ignore */ }
     }
 
+    private static void CopyDirectorySafe(string srcDir, string dstDir)
+    {
+        Directory.CreateDirectory(dstDir);
+        foreach (var file in Directory.GetFiles(srcDir))
+        {
+            try { File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), false); } catch { }
+        }
+        foreach (var sub in Directory.GetDirectories(srcDir))
+        {
+            var name = Path.GetFileName(sub);
+            if (name.Contains("Cache", StringComparison.OrdinalIgnoreCase)) continue;
+            CopyDirectorySafe(sub, Path.Combine(dstDir, name));
+        }
+    }
+
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         try
         {
-            var userDataFolder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "ClydeSuite",
-                "WebView2"
-            );
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var osmiumDir = Path.Combine(localAppData, "Osmium");
+            var userDataFolder = Path.Combine(osmiumDir, "WebView2");
+            var legacyUserDataFolder = Path.Combine(localAppData, "ClydeSuite", "WebView2");
+            _migrationFlagPath = Path.Combine(osmiumDir, "origin_migrated.flag");
+
+            if (!Directory.Exists(userDataFolder) && Directory.Exists(legacyUserDataFolder))
+            {
+                try { CopyDirectorySafe(legacyUserDataFolder, userDataFolder); } catch { }
+            }
+            _migratingLegacyOrigin = !File.Exists(_migrationFlagPath) && Directory.Exists(legacyUserDataFolder);
 
             var options = new CoreWebView2EnvironmentOptions(
                 "--js-flags=--max-old-space-size=32 --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-default-apps --disable-sync --disable-extensions --disable-speech-api --disable-breakpad --disable-gpu-shader-disk-cache --disable-features=msSmartScreenProtection,Translate,OptimizationHints,MediaRouter"
@@ -115,10 +143,18 @@ public partial class MainWindow : Window
             var core = WebView.CoreWebView2;
 
             core.SetVirtualHostNameToFolderMapping(
-                "clydesuite.app",
+                "osmium.app",
                 wwwroot,
                 CoreWebView2HostResourceAccessKind.Allow
             );
+            if (_migratingLegacyOrigin)
+            {
+                core.SetVirtualHostNameToFolderMapping(
+                    "clydesuite.app",
+                    wwwroot,
+                    CoreWebView2HostResourceAccessKind.Allow
+                );
+            }
 
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultScriptDialogsEnabled = false;
@@ -130,7 +166,9 @@ public partial class MainWindow : Window
 
             core.NavigationStarting += (_, args) =>
             {
-                if (!args.Uri.StartsWith(AppOrigin, StringComparison.OrdinalIgnoreCase))
+                bool allowed = args.Uri.StartsWith(AppOrigin, StringComparison.OrdinalIgnoreCase)
+                    || (_migratingLegacyOrigin && args.Uri.StartsWith(LegacyAppOrigin, StringComparison.OrdinalIgnoreCase));
+                if (!allowed)
                     args.Cancel = true;
             };
             core.NewWindowRequested += (_, args) => args.Handled = true;
@@ -139,12 +177,27 @@ public partial class MainWindow : Window
 
             core.NavigationCompleted += (_, _) =>
             {
+                var curUri = WebView.Source?.AbsoluteUri ?? "";
+                if (!curUri.StartsWith(AppOrigin, StringComparison.OrdinalIgnoreCase)) return;
+                if (!string.IsNullOrEmpty(_pendingMigratedStore) || !string.IsNullOrEmpty(_pendingMigratedSound) || !string.IsNullOrEmpty(_pendingMigratedKeySound))
+                {
+                    PostToWeb(new
+                    {
+                        action = "applyLegacyMigration",
+                        store = _pendingMigratedStore ?? "",
+                        sound = _pendingMigratedSound ?? "",
+                        keySound = _pendingMigratedKeySound ?? ""
+                    });
+                    _pendingMigratedStore = null;
+                    _pendingMigratedSound = null;
+                    _pendingMigratedKeySound = null;
+                }
                 if (!string.IsNullOrEmpty(App.StartupCollabLink))
                 {
                     PostToWeb(new { action = "startupCollabLink", link = App.StartupCollabLink });
                 }
             };
-            core.Navigate($"{AppOrigin}index.html");
+            core.Navigate(_migratingLegacyOrigin ? $"{LegacyAppOrigin}index.html?migrate=1" : $"{AppOrigin}index.html");
 
             _ramTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
             _ramTimer.Tick += (_, _) =>
@@ -157,7 +210,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Erreur d'initialisation WebView2 : {ex.Message}", "ClydeSuite", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show($"Erreur d'initialisation WebView2 : {ex.Message}", "Osmium", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -184,9 +237,26 @@ public partial class MainWindow : Window
 
             switch (action)
             {
+                case "legacyStoreExtracted":
+                    _pendingMigratedStore = root.TryGetProperty("store", out var msProp) ? msProp.GetString() : null;
+                    _pendingMigratedSound = root.TryGetProperty("sound", out var msnProp) ? msnProp.GetString() : null;
+                    _pendingMigratedKeySound = root.TryGetProperty("keySound", out var mksProp) ? mksProp.GetString() : null;
+                    _migratingLegacyOrigin = false;
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(_migrationFlagPath))
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(_migrationFlagPath)!);
+                            File.WriteAllText(_migrationFlagPath, DateTimeOffset.UtcNow.ToString("O"));
+                        }
+                    }
+                    catch { }
+                    WebView.CoreWebView2.Navigate($"{AppOrigin}index.html");
+                    break;
+
                 case "setTitle":
                     if (root.TryGetProperty("title", out var titleProp))
-                        Title = titleProp.GetString() ?? "ClydeSuite";
+                        Title = titleProp.GetString() ?? "Osmium";
                     break;
 
                 case "requestRam":
@@ -200,7 +270,7 @@ public partial class MainWindow : Window
                 case "saveFile":
                     var content = root.TryGetProperty("content", out var cProp) ? cProp.GetString() ?? "" : "";
                     var name = root.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "Document" : "Document";
-                    var ext = root.TryGetProperty("ext", out var eProp) ? eProp.GetString() ?? ".clyde" : ".clyde";
+                    var ext = root.TryGetProperty("ext", out var eProp) ? eProp.GetString() ?? ".osmium" : ".osmium";
                     var docId = root.TryGetProperty("docId", out var dProp) ? dProp.GetString() : null;
                     var targetPath = root.TryGetProperty("path", out var pProp) ? pProp.GetString() : null;
                     var saveAs = root.TryGetProperty("saveAs", out var saProp) && saProp.ValueKind == JsonValueKind.True;
@@ -298,7 +368,7 @@ public partial class MainWindow : Window
         var dlg = new OpenFileDialog
         {
             Title = "Ouvrir un document",
-            Filter = "Documents universels & ClydeSuite (*.docx;*.xlsx;*.csv;*.html;*.md;*.txt;*.clyde;*.clydelock)|*.docx;*.xlsx;*.csv;*.html;*.md;*.txt;*.clyde;*.clydelock|Tous les fichiers (*.*)|*.*"
+            Filter = "Documents universels & Osmium (*.docx;*.xlsx;*.csv;*.html;*.md;*.txt;*.osmium;*.osmiumlock;*.clyde;*.clydelock)|*.docx;*.xlsx;*.csv;*.html;*.md;*.txt;*.osmium;*.osmiumlock;*.clyde;*.clydelock|Tous les fichiers (*.*)|*.*"
         };
 
         if (dlg.ShowDialog() != true) return Task.CompletedTask;
@@ -313,7 +383,7 @@ public partial class MainWindow : Window
         var ext = Path.GetExtension(dlg.FileName).ToLowerInvariant();
         var docName = Path.GetFileNameWithoutExtension(dlg.FileName);
 
-        if (ext == ".clydelock")
+        if (ext == ".osmiumlock" || ext == ".clydelock")
         {
             PostToWeb(new { action = "promptDecrypt", path = dlg.FileName, name = docName });
             return Task.CompletedTask;
@@ -360,7 +430,7 @@ public partial class MainWindow : Window
                 ? Path.GetFileNameWithoutExtension(targetPath)
                 : SanitizeFileName(suggestedName),
             DefaultExt = defaultExt,
-            Filter = "Document ClydeWrite (*.clyde)|*.clyde|Markdown (*.md)|*.md|Page HTML (*.html)|*.html|Tableau CSV (*.csv)|*.csv|Texte brut (*.txt)|*.txt"
+            Filter = "Document Osmium (*.osmium)|*.osmium|Ancien format Clyde (.clyde)|*.clyde|Markdown (*.md)|*.md|Page HTML (*.html)|*.html|Tableau CSV (*.csv)|*.csv|Texte brut (*.txt)|*.txt"
         };
         if (!string.IsNullOrWhiteSpace(targetPath))
         {
@@ -391,8 +461,8 @@ public partial class MainWindow : Window
         {
             Title = "Enregistrer un document chiffré (AES-256-GCM)",
             FileName = SanitizeFileName(suggestedName),
-            DefaultExt = ".clydelock",
-            Filter = "Document chiffré ClydeSuite (*.clydelock)|*.clydelock"
+            DefaultExt = ".osmiumlock",
+            Filter = "Document chiffré Osmium (*.osmiumlock)|*.osmiumlock"
         };
         if (dlg.ShowDialog() != true) return Task.CompletedTask;
 
@@ -436,7 +506,8 @@ public partial class MainWindow : Window
 
         byte[] data = File.ReadAllBytes(path);
         const int headerLen = 10 + 16 + 12 + 16;
-        if (data.Length < headerLen || !data.AsSpan(0, 10).SequenceEqual(LockMagic))
+        var magic = data.Length >= headerLen ? data.AsSpan(0, 10) : ReadOnlySpan<byte>.Empty;
+        if (data.Length < headerLen || (!magic.SequenceEqual(LockMagic) && !magic.SequenceEqual(LegacyLockMagic)))
         {
             PostToWeb(new { action = "error", message = "Format de fichier chiffré invalide." });
             return;
@@ -459,7 +530,7 @@ public partial class MainWindow : Window
             {
                 action = "fileOpened",
                 name = Path.GetFileNameWithoutExtension(path),
-                ext = ".clyde",
+                ext = ".osmium",
                 content = jsonOrHtml
             });
         }

@@ -1,7 +1,7 @@
-﻿<Application x:Class="ClydeSuite.App"
+﻿<Application x:Class="OsmiumWrite.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:ClydeSuite"
+             xmlns:local="clr-namespace:OsmiumWrite"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
          

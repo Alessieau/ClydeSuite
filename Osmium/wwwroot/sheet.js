@@ -1038,5 +1038,5 @@
     if (activeWorkbook) renderAll();
   }
 
-  window.ClydeSheet = { init, open, setImage, contextActions, undo, redo, setReadOnly, getAnchor: () => anchorCell };
+  window.OsmiumSheet = { init, open, setImage, contextActions, undo, redo, setReadOnly, getAnchor: () => anchorCell };
 })();

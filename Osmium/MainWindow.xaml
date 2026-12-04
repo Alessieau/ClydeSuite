@@ -1,9 +1,9 @@
-<Window x:Class="ClydeSuite.MainWindow"
+<Window x:Class="Osmium.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
-        Title="ClydeSuite"
-        Icon="pack://application:,,,/Assets/clyde.ico"
+        Title="Osmium"
+        Icon="pack://application:,,,/Assets/osmium.ico"
         Width="1400"
         Height="880"
         MinWidth="920"
@@ -73,7 +73,7 @@
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                     <Ellipse Width="6" Height="6" Fill="#7C6BFF" Margin="0,0,7,0" VerticalAlignment="Center" Opacity="0.88" />
-                    <TextBlock Text="ClydeSuite"
+                    <TextBlock Text="Osmium"
                                Foreground="#8E8E93"
                                FontSize="11.5"
                                FontWeight="SemiBold"

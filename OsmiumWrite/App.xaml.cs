@@ -2,7 +2,7 @@
 using System.Data;
 using System.Windows;
 
-namespace ClydeWrite;
+namespace OsmiumWrite;
 
 /// <summary>
 /// Interaction logic for App.xaml

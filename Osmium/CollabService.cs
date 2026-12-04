@@ -13,7 +13,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ClydeSuite;
+namespace Osmium;
 
 public sealed class CollabService : IDisposable
 {
@@ -52,15 +52,18 @@ public sealed class CollabService : IDisposable
     {
         var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(hostPortPin))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        return $"clydesuite://join/{b64}";
+        return $"osmium://join/{b64}";
     }
 
     public static string DecodeShareLink(string input)
     {
         var s = input.Trim();
-        if (s.StartsWith("clydesuite://join/", StringComparison.OrdinalIgnoreCase))
+        string? prefix = s.StartsWith("osmium://join/", StringComparison.OrdinalIgnoreCase)
+            ? "osmium://join/"
+            : (s.StartsWith("clydesuite://join/", StringComparison.OrdinalIgnoreCase) ? "clydesuite://join/" : null);
+        if (prefix != null)
         {
-            var token = s["clydesuite://join/".Length..].Trim('/');
+            var token = s[prefix.Length..].Trim('/');
             token = token.Replace('-', '+').Replace('_', '/');
             switch (token.Length % 4)
             {
